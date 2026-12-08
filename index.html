@@ -123,6 +123,20 @@ footer { color: var(--ink2); font-size: 13px; margin-top: 40px; border-top: 1px 
 .cbar div:first-child:last-child { border-radius: 4px; }
 .simnote { font-size: 12.5px; color: var(--ink2); margin: 10px 0 0; max-width: 1000px; }
 @media (max-width: 640px) { .cb { grid-template-columns: 1fr 70px; } .cb .cbar { grid-column: 1 / -1; grid-row: 2; } .sms { grid-template-columns: repeat(6, 1fr); } }
+.lane { display: grid; grid-template-columns: 250px 1fr 230px; gap: 12px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--grid); }
+.lane:last-child { border-bottom: 0; }
+.lane .nm { font-weight: 600; font-size: 14px; }
+.lane .cfg { color: var(--ink2); font-size: 12px; }
+.lane .st { font-size: 12.5px; color: var(--ink2); }
+.lane .tm { font-size: 13px; font-variant-numeric: tabular-nums; }
+.lane.win .tm { color: var(--good); font-weight: 600; }
+.lane.na { opacity: 0.5; }
+.strip { display: flex; gap: 1px; height: 18px; border-radius: 4px; outline: 2px solid transparent; outline-offset: 2px; }
+.strip.sync { outline-color: var(--s2); }
+.strip div { flex: 1; background: var(--track); border-radius: 1.5px; }
+.prog { height: 6px; background: var(--track); border-radius: 3px; margin-top: 7px; overflow: hidden; }
+.prog div { height: 100%; background: var(--ink2); border-radius: 3px; }
+@media (max-width: 860px) { .lane { grid-template-columns: 1fr; gap: 4px; } }
 .chk { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink2); }
 </style>
 </head>
@@ -141,9 +155,40 @@ footer { color: var(--ink2); font-size: 13px; margin-top: 40px; border-top: 1px 
 <section class="kpis" id="kpis" aria-label="Key results"></section>
 
 <h2>1. How each version divides the work</h2>
-<p class="lead">This part runs a real Jacobi solve in your browser on a small system (N = 64) built with the same matrix generator as the C programs, and animates how the rows are shared and how the workers synchronise in every iteration. The length of each iteration comes from our measured runs at the N you choose below; each of the 64 bars then stands for N / 64 rows.</p>
+<p class="lead">This part runs a real Jacobi solve in your browser on a small system (N = 64, 115 iterations) built with the same matrix generator as the C programs, and animates how the rows are shared and how the workers synchronise in every iteration. The length of each iteration comes from our measured runs at the N you choose; each of the 64 cells then stands for N / 64 rows.</p>
 
-<div class="card">
+<div class="row" role="group" aria-label="View">
+  <div class="seg" id="viewSeg"></div>
+</div>
+
+<div class="card" id="raceCard">
+  <div class="row">
+    <span class="lbl">Timing from the runs at</span>
+    <div class="seg" id="raceN" role="group" aria-label="Problem size used for the timing"></div>
+  </div>
+  <div class="row">
+    <span class="lbl">CPU threads / processes</span>
+    <div class="seg" id="raceW" role="group" aria-label="Threads or processes for OpenMP and MPI"></div>
+    <span class="lbl" style="margin-left:10px">CUDA threads per block</span>
+    <div class="seg" id="raceB" role="group" aria-label="CUDA threads per block"></div>
+  </div>
+  <div class="row">
+    <button id="racePlay" class="on">Pause</button>
+    <button id="raceReset">Restart</button>
+    <button id="raceFinish">Jump to the end</button>
+    <span class="lbl" style="margin-left:8px">Speed</span>
+    <div class="seg" id="raceSpeed" role="group" aria-label="Animation speed"></div>
+    <span class="lbl" id="raceClock" style="margin-left:auto"></span>
+  </div>
+  <div id="raceLanes"></div>
+  <div class="legend" style="margin-top:8px">
+    <span><span class="key-rect" style="background:var(--s1)"></span>cells: the 64 rows of x<sub>new</sub> in the current iteration, coloured by the worker that computed them</span>
+    <span><span class="key-rect" style="background:transparent;outline:2px solid var(--s2);outline-offset:-2px"></span>orange outline: synchronising</span>
+  </div>
+  <p class="simnote">All lanes run on one clock. Each lane does the same 115 iterations of the N = 64 solve, and every iteration lasts the measured median time per iteration of that version at the chosen N, so the finishing order and the ratios are those of the real runs (at a given N every version needs the same number of iterations). The split of an iteration into computing and synchronising is estimated as in the detailed view. Choose N = 256 to see synchronisation dominate, and N = 4096 to see the GPU win.</p>
+</div>
+
+<div class="card" id="detailCard">
   <div class="row">
     <span class="lbl">Version</span>
     <div class="seg" id="methodSeg" role="group" aria-label="Version"></div>
@@ -835,12 +880,110 @@ let lastT = 0, acc = 0;
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 if (reduceMotion) { S.playing = false; }
 function loop(ts) {
-  if (S.playing && !sim.converged) {
+  if (VIEW === 'race') raceFrame(ts - lastT);
+  else if (S.playing && !sim.converged) {
     acc += (ts - lastT) * S.speed / 60; let n = 0;
     while (acc >= 1 && n < 400) { tick(); acc -= 1; n++; }
     if (n) render();
   }
   lastT = ts; requestAnimationFrame(loop);
+}
+
+/* ================= section 1b: race of all versions ================= */
+const ITERS = 115;
+const LANES = [['seq', 'Sequential'], ['loop', 'OpenMP loop (static)'], ['dyn', 'OpenMP loop (dynamic, 64)'], ['spmd', 'OpenMP SPMD'], ['mpi', 'MPI'], ['cuda', 'CUDA (row kernel)']];
+const SYNC_TXT = { seq: 'swap vectors, test convergence', loop: 'implicit barrier + reduction(max)', dyn: 'implicit barrier + reduction(max)', spmd: 'omp barrier + single', mpi: 'MPI_Allgatherv + MPI_Allreduce', cuda: 'kernel ends, change[] copied to CPU' };
+const RACE = { N: 4096, W: 8, B: 256, speed: 1, playing: true, tau: 0, lanes: [] };
+const fmtUs = us => us >= 1e6 ? fmt(us / 1e6, 2) + ' s' : us >= 1e3 ? fmt(us / 1e3, 2) + ' ms' : fmt(us, 1) + ' µs';
+function raceCfg(m) { const w = m === 'seq' ? 1 : m === 'cuda' ? RACE.B : RACE.W; return { w, tm: timing(m, w, RACE.N) }; }
+function buildRace() {
+  seg($('raceN'), SIM_NS.map(n => [n, 'N = ' + n]), RACE.N, n => { RACE.N = n; if (!workersFor('cuda', n).includes(RACE.B)) RACE.B = 256; buildRace(); });
+  seg($('raceW'), [2, 4, 8, 16].map(w => [w, String(w)]), RACE.W, w => { RACE.W = w; buildRace(); });
+  seg($('raceB'), workersFor('cuda', RACE.N).map(b => [b, `${b} (${RACE.N / b} block${RACE.N / b > 1 ? 's' : ''})`]), RACE.B, b => { RACE.B = b; buildRace(); });
+  seg($('raceSpeed'), [[0.25, '¼×'], [1, '1×'], [4, '4×'], [16, '16×']], RACE.speed, s => { RACE.speed = s; buildRace(); });
+  const box = $('raceLanes'); box.replaceChildren(); RACE.lanes = [];
+  LANES.forEach(([m, name]) => {
+    const { w, tm } = raceCfg(m);
+    const L = h('div', { class: 'lane' + (tm ? '' : ' na') }, box);
+    const c1 = h('div', {}, L);
+    h('div', { class: 'nm', text: name }, c1);
+    const who = m === 'seq' ? '1 core' : m === 'cuda' ? `${RACE.N / w} block${RACE.N / w > 1 ? 's' : ''} of ${w} threads on ${Math.min(RACE.N / w, SMS)} of ${SMS} SMs` : `${w} ${m === 'mpi' ? 'processes' : 'threads'}`;
+    h('div', { class: 'cfg', text: tm ? `${who} · ${fmt(tm.T, 1)} µs per iteration` + (m === 'seq' ? '' : ` (≈ ${fmt(tm.sync, 1)} µs sync)`) : `not measured here (only N = 4096 with 8 or 16 threads)` }, c1);
+    const c2 = h('div', {}, L);
+    const strip = h('div', { class: 'strip' }, c2), cells = [];
+    for (let i = 0; i < SN; i++) cells.push(h('div', {}, strip));
+    const prog = h('div', { class: 'prog' }, c2), bar = h('div', {}, prog); bar.style.width = '0%';
+    const c3 = h('div', {}, L);
+    const st = h('div', { class: 'st' }, c3), tmEl = h('div', { class: 'tm' }, c3), realEl = h('div', { class: 'cfg' }, c3);
+    // owner of every row for this version
+    const owner = new Array(SN).fill(0), round = new Array(SN).fill(0);
+    if (tm) for (let i = 0; i < SN; i++) {
+      if (m === 'seq') { owner[i] = 0; round[i] = i / SN; }
+      else if (m === 'dyn') { owner[i] = i % w; round[i] = Math.floor(i / w) / (SN / w); }
+      else if (m === 'cuda') { const nb = RACE.N / w, rpb = SN / nb; owner[i] = Math.floor(i / rpb); round[i] = 0; }
+      else { const rpw = SN / w, o = Math.floor(i / rpw); owner[i] = o; round[i] = (i - o * rpw) / rpw; }
+    }
+    RACE.lanes.push({ m, w, tm, L, cells, strip, bar, st, tmEl, realEl, owner, round, total: tm ? ITERS * tm.T : Infinity, last: '' });
+  });
+  const totals = RACE.lanes.filter(l => l.tm).map(l => l.total).sort((a, b) => a - b);
+  RACE.lanes.forEach(l => l.place = l.tm ? totals.indexOf(l.total) + 1 : null);
+  RACE.end = totals[totals.length - 1];
+  RACE.seqTotal = RACE.lanes[0].total;
+  RACE.tau = 0; RACE.playing = true; $('racePlay').textContent = 'Pause'; $('racePlay').classList.add('on');
+  drawRace();
+}
+const ord = n => n + (n === 1 ? 'st' : n === 2 ? 'nd' : n === 3 ? 'rd' : 'th');
+function drawRace() {
+  const tau = RACE.tau;
+  $('raceClock').textContent = `Clock: ${fmtUs(tau)} of measured time`;
+  RACE.lanes.forEach(l => {
+    if (!l.tm) { l.st.textContent = ''; l.tmEl.textContent = '–'; return; }
+    const T = l.tm.T, t = Math.min(tau, l.total), done = tau >= l.total;
+    const k = Math.min(ITERS, Math.floor(t / T + 1e-9)), frac = done ? 1 : (t - k * T) / T, c = l.tm.compute / T;
+    let phase, p;
+    if (done) { phase = 'done'; p = 1; } else if (frac < c) { phase = 'compute'; p = frac / c; } else { phase = 'sync'; p = 1; }
+    const key = phase + (phase === 'compute' ? Math.floor(p * 64) : '') + k;
+    if (key !== l.last) {
+      l.last = key;
+      for (let i = 0; i < SN; i++) {
+        const cell = l.cells[i];
+        let on, op = 1;
+        if (phase !== 'compute') on = true;
+        else if (l.m === 'cuda') { on = true; op = 0.3 + 0.7 * p; }
+        else on = l.round[i] < p - 1e-9;
+        cell.style.background = on ? `var(${SER[l.owner[i] % 8]})` : '';
+        cell.style.opacity = op;
+      }
+      l.strip.classList.toggle('sync', phase === 'sync');
+      l.st.textContent = done ? `finished · ${ord(l.place)}` : phase === 'sync' ? `synchronising: ${SYNC_TXT[l.m]}` : 'computing its rows';
+      l.L.classList.toggle('win', done && l.place === 1);
+    }
+    l.bar.style.width = (t / l.total * 100) + '%';
+    l.tmEl.textContent = done ? `${ITERS} iterations in ${fmtUs(l.total)}` + (l.m === 'seq' ? '' : ` · ${l.total <= RACE.seqTotal ? fmt(RACE.seqTotal / l.total, 2) + '× faster' : fmt(l.total / RACE.seqTotal, 2) + '× slower'}`)
+      : `iteration ${Math.min(k + 1, ITERS)} / ${ITERS} · ${fmtUs(t)}`;
+    l.realEl.textContent = done ? `full run at N = ${RACE.N}: ${fmtT(l.tm.r.t)} (${l.tm.r.it.toLocaleString('en-US')} iterations)` : '';
+  });
+}
+function raceFrame(dt) {
+  if (!RACE.playing || RACE.tau >= RACE.end) return;
+  // the sequential lane takes 20 s at 1x
+  RACE.tau = Math.min(RACE.end, RACE.tau + dt * RACE.speed * RACE.seqTotal / 20000);
+  drawRace();
+  if (RACE.tau >= RACE.end) { RACE.playing = false; $('racePlay').textContent = 'Play'; $('racePlay').classList.remove('on'); }
+}
+$('racePlay').addEventListener('click', () => {
+  if (RACE.tau >= RACE.end) RACE.tau = 0;
+  RACE.playing = !RACE.playing; $('racePlay').textContent = RACE.playing ? 'Pause' : 'Play'; $('racePlay').classList.toggle('on', RACE.playing);
+});
+$('raceReset').addEventListener('click', () => { RACE.tau = 0; RACE.lanes.forEach(l => l.last = ''); RACE.playing = true; $('racePlay').textContent = 'Pause'; $('racePlay').classList.add('on'); drawRace(); });
+$('raceFinish').addEventListener('click', () => { RACE.tau = RACE.end; RACE.playing = false; $('racePlay').textContent = 'Play'; $('racePlay').classList.remove('on'); drawRace(); });
+let VIEW = 'race';
+function setView(v) {
+  VIEW = v;
+  seg($('viewSeg'), [['race', 'Compare all versions'], ['detail', 'One version in detail']], VIEW, setView);
+  $('raceCard').style.display = v === 'race' ? '' : 'none';
+  $('detailCard').style.display = v === 'detail' ? '' : 'none';
+  if (v === 'detail') { drawConv(); render(); renderTiming(); }
 }
 
 /* ================= section 2: measured results ================= */
@@ -979,11 +1122,15 @@ if (HP.get('n') && SIM_NS.includes(+HP.get('n'))) S.N = +HP.get('n');
 fixChoice();
 if (HP.get('w') && workersFor(S.method, S.N).includes(+HP.get('w'))) S.W = +HP.get('w');
 if (HP.get('slow')) { S.slow = true; $('slow').checked = true; }
-buildControls(); resetSim(); renderTab(); applyThemeLabel();
+if (HP.get('n') && SIM_NS.includes(+HP.get('n'))) RACE.N = +HP.get('n');
+if (HP.get('rw') && [2, 4, 8, 16].includes(+HP.get('rw'))) RACE.W = +HP.get('rw');
+if (HP.get('rb') && workersFor('cuda', RACE.N).includes(+HP.get('rb'))) RACE.B = +HP.get('rb');
+buildControls(); resetSim(); buildRace(); setView(HP.get('view') || (HP.get('method') ? 'detail' : 'race')); renderTab(); applyThemeLabel();
+if (HP.get('rt')) { RACE.tau = RACE.end * +HP.get('rt'); RACE.playing = false; $('racePlay').textContent = 'Play'; $('racePlay').classList.remove('on'); drawRace(); }
 if (HP.get('ticks')) { S.playing = false; for (let i = 0; i < +HP.get('ticks'); i++) tick(); render(); }
 if (HP.get('finish')) finishSim();
 requestAnimationFrame(t => { lastT = t; requestAnimationFrame(loop); });
-if (reduceMotion) { $('play').textContent = 'Play'; $('play').classList.remove('on'); }
+if (reduceMotion) { $('play').textContent = 'Play'; $('play').classList.remove('on'); RACE.playing = false; $('racePlay').textContent = 'Play'; $('racePlay').classList.remove('on'); }
 </script>
 </body>
 </html>
