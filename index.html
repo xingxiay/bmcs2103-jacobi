@@ -1,0 +1,851 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parallel Jacobi: OpenMP, MPI and CUDA — interactive results</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink2: #666666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --ring: rgba(11,11,11,0.10); --track: #efefef;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600;
+  --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647;
+  --accent: #257de0; --accent-wash: rgba(37,125,224,0.10); --good: #006c10; --bad: #c0302f;
+  --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink2: #9c9c9c;
+    --grid: #303030; --axis: #474747; --ring: rgba(255,255,255,0.10); --track: #2a2a2a;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
+    --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263;
+    --accent: #338ced; --accent-wash: rgba(51,140,237,0.16); --good: #53c556; --bad: #eb6263;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink2: #9c9c9c;
+  --grid: #303030; --axis: #474747; --ring: rgba(255,255,255,0.10); --track: #2a2a2a;
+  --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
+  --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263;
+  --accent: #338ced; --accent-wash: rgba(51,140,237,0.16); --good: #53c556; --bad: #eb6263;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+.wrap { max-width: 1180px; margin: 0 auto; padding: 28px 20px 60px; }
+header h1 { font-size: 26px; line-height: 1.25; margin: 0 0 6px; font-weight: 650; }
+header p { margin: 0; color: var(--ink2); }
+.topbar { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }
+button, select { font: inherit; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--axis); border-radius: 8px; padding: 5px 12px; cursor: pointer; }
+button:hover, select:hover { background: var(--accent-wash); }
+button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 22px 0 8px; }
+.tile, .card { background: var(--surface); border: 1px solid var(--ring); border-radius: 12px; }
+.tile { padding: 14px 16px; }
+.tile .lab { color: var(--ink2); font-size: 13px; }
+.tile .val { font-size: 28px; font-weight: 650; margin: 2px 0; }
+.tile .sub { color: var(--ink2); font-size: 13px; }
+h2 { font-size: 20px; margin: 34px 0 4px; font-weight: 650; }
+h2 + p.lead { margin: 0 0 14px; color: var(--ink2); max-width: 900px; }
+.card { padding: 16px 18px; margin-bottom: 14px; }
+.card h3 { font-size: 15px; margin: 0; font-weight: 600; }
+.card .note { color: var(--ink2); font-size: 13px; margin: 2px 0 8px; }
+.cardhead { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.tbtn { font-size: 12px; padding: 3px 10px; white-space: nowrap; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 14px; }
+.row .lbl { color: var(--ink2); font-size: 13px; margin-right: 2px; }
+.seg { display: inline-flex; flex-wrap: wrap; gap: 0; }
+@media (max-width: 640px) {
+  .topbar { flex-direction: column; }
+  .seg { display: flex; gap: 6px; }
+  .seg button, .seg button:first-child, .seg button:last-child { border-radius: 8px; margin-left: 0; }
+  .wk { grid-template-columns: 64px 1fr 96px; }
+  .tile .val { font-size: 24px; }
+}
+body { overflow-x: hidden; }
+.seg button { border-radius: 0; margin-left: -1px; }
+.seg button:first-child { border-radius: 8px 0 0 8px; margin-left: 0; }
+.seg button:last-child { border-radius: 0 8px 8px 0; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 860px) { .grid2 { grid-template-columns: 1fr; } }
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--ink2); margin: 4px 0 2px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.key-line { width: 16px; height: 2px; border-radius: 1px; display: inline-block; }
+.key-rect { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.tip { position: absolute; pointer-events: none; background: var(--surface); color: var(--ink);
+  border: 1px solid var(--ring); box-shadow: 0 4px 16px rgba(0,0,0,0.14); border-radius: 8px;
+  padding: 8px 10px; font-size: 13px; min-width: 150px; z-index: 5; display: none; }
+.tip .tt { color: var(--ink2); margin-bottom: 4px; }
+.tip .tr { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.tip .tr b { font-variant-numeric: tabular-nums; min-width: 54px; }
+.tip .tr i { color: var(--ink2); font-style: normal; }
+table { border-collapse: collapse; font-size: 13px; width: 100%; margin-top: 8px; font-variant-numeric: tabular-nums; }
+th, td { border-bottom: 1px solid var(--grid); padding: 5px 8px; text-align: right; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--ink2); font-weight: 600; }
+.tablewrap { overflow-x: auto; }
+code, .mono { font-family: var(--mono); font-size: 13px; }
+/* simulator */
+.sim { display: grid; grid-template-columns: 290px 1fr; gap: 18px; }
+@media (max-width: 860px) { .sim { grid-template-columns: 1fr; } }
+.phase { border-left: 3px solid var(--accent); background: var(--accent-wash); border-radius: 0 8px 8px 0;
+  padding: 8px 12px; margin-bottom: 10px; min-height: 64px; }
+.phase .pt { font-weight: 600; }
+.phase .pc { font-family: var(--mono); font-size: 12.5px; color: var(--ink2); white-space: pre-wrap; }
+.workers { display: grid; gap: 5px; margin-bottom: 10px; }
+.wk { display: grid; grid-template-columns: 74px 1fr 150px; gap: 8px; align-items: center; font-size: 13px; }
+.wk .bar { height: 10px; background: var(--track); border-radius: 5px; overflow: hidden; }
+.wk .bar div { height: 100%; border-radius: 5px; }
+.wk .st { color: var(--ink2); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stats { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: 13px; color: var(--ink2); margin: 6px 0 4px; }
+.stats b { color: var(--ink); font-variant-numeric: tabular-nums; }
+.ok { color: var(--good); font-weight: 600; }
+.memtitle { font-size: 13px; color: var(--ink2); margin: 6px 0 4px; }
+footer { color: var(--ink2); font-size: 13px; margin-top: 40px; border-top: 1px solid var(--grid); padding-top: 14px; }
+.chk { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink2); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="topbar">
+  <div>
+    <h1>Parallel Jacobi iterative method: OpenMP, MPI and CUDA</h1>
+    <p>BMCS2103 / AMCS2103 Parallel and Distributed Computing — group assignment. Dense, strictly diagonally dominant system Ax = b, solved until max |x<sub>new</sub> − x<sub>old</sub>| &lt; 10<sup>−6</sup>.</p>
+    <p id="hw" style="margin-top:4px;font-size:13px"></p>
+  </div>
+  <button id="theme" title="Switch between light and dark" aria-label="Switch between light and dark theme">Dark</button>
+</header>
+
+<section class="kpis" id="kpis" aria-label="Key results"></section>
+
+<h2>1. How each version divides the work</h2>
+<p class="lead">This part runs a real Jacobi solve in your browser on a small system (N = 64) built with the same matrix generator as the C programs, and animates how the rows are shared and how the workers synchronise in every iteration. The animation shows the order of events only; it is not to scale. All measured times are in section 2.</p>
+
+<div class="card">
+  <div class="row">
+    <span class="lbl">Version</span>
+    <div class="seg" id="methodSeg" role="group" aria-label="Version"></div>
+  </div>
+  <div class="row">
+    <span class="lbl" id="wLbl">Threads</span>
+    <div class="seg" id="workerSeg" role="group" aria-label="Number of workers"></div>
+    <label class="chk" id="slowWrap"><input type="checkbox" id="slow"> one worker slowed down (e.g. SMT sibling or the OS)</label>
+  </div>
+  <div class="row">
+    <button id="play" class="on">Pause</button>
+    <button id="step">Step</button>
+    <button id="reset">Reset</button>
+    <button id="finish">Run to convergence</button>
+    <span class="lbl" style="margin-left:8px">Speed</span>
+    <div class="seg" id="speedSeg" role="group" aria-label="Animation speed"></div>
+  </div>
+
+  <div class="sim">
+    <div>
+      <div class="memtitle" id="rowsTitle">Rows of x<sub>new</sub> (N = 64), coloured by the worker that computed them</div>
+      <svg id="rowsSvg" viewBox="0 0 290 404" role="img" aria-label="Rows of the new vector coloured by worker"></svg>
+    </div>
+    <div>
+      <div class="phase" aria-live="polite"><div class="pt" id="phaseT"></div><div class="pc" id="phaseC"></div></div>
+      <div class="workers" id="workers"></div>
+      <div class="stats" id="simStats"></div>
+      <div class="memtitle" id="memTitle"></div>
+      <svg id="memSvg" viewBox="0 0 760 120" role="img" aria-label="Where the vector x is stored"></svg>
+      <div class="memtitle">Largest change per iteration (computed in your browser), with the tolerance 10<sup>−6</sup></div>
+      <div class="chart" id="convChart"></div>
+    </div>
+  </div>
+</div>
+
+<h2>2. Measured results</h2>
+<p class="lead">Median of three runs for every configuration, 373 runs in total, all on one laptop. Speedup S = T<sub>s</sub> / T<sub>p</sub> against the sequential program; efficiency E = S / p. Hover a chart for values, or open its table.</p>
+
+<div class="row" role="group" aria-label="Result section">
+  <div class="seg" id="tabSeg"></div>
+</div>
+<div id="tabBody"></div>
+
+<footer>
+  <p>Data: <span class="mono">raw_results.csv</span> from the benchmark runner of the project's desktop visualiser (one run of 373 configurations, 3 repetitions each). The source code, build instructions and the desktop visualiser are submitted with the report.</p>
+  <p>Programs: <span class="mono">jacobi_seq.c</span> (sequential), <span class="mono">jacobi_omp.c</span> (OpenMP loop and SPMD models), <span class="mono">jacobi_mpi.c</span> (MS-MPI), <span class="mono">jacobi_cuda.cu</span> (row and shared-memory tiled kernels).</p>
+</footer>
+</div>
+
+<div class="tip" id="tip" role="status"></div>
+
+<script>
+const DATA = [{"e":"cuda","impl":"cuda","mode":"row","sch":"bs256","N":256,"p":256,"it":332,"t":0.03051,"spread":12.9,"md":"NA","tr":0.00057,"cs":"45.7401260465","res":"1.445e-04","reps":3},{"e":"cuda","impl":"cuda","mode":"row","sch":"bs256","N":512,"p":512,"it":618,"t":0.077809,"spread":3.9,"md":"NA","tr":0.00083,"cs":"45.7751440437","res":"2.923e-04","reps":3},{"e":"cuda","impl":"cuda","mode":"row","sch":"bs256","N":1024,"p":1024,"it":1145,"t":0.232586,"spread":1.7,"md":"NA","tr":0.00155,"cs":"46.6592895263","res":"5.867e-04","reps":3},{"e":"cuda","impl":"cuda","mode":"row","sch":"bs256","N":2048,"p":2048,"it":2176,"t":0.599686,"spread":1.1,"md":"NA","tr":0.00422,"cs":"46.2236530709","res":"1.158e-03","reps":3},{"e":"cuda","impl":"cuda","mode":"row","sch":"bs256","N":4096,"p":4096,"it":4098,"t":4.322124,"spread":0.0,"md":"NA","tr":0.01539,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"cuda","impl":"cuda","mode":"tiled","sch":"bs256","N":256,"p":256,"it":332,"t":0.030955,"spread":6.5,"md":"NA","tr":0.00062,"cs":"45.7401260465","res":"1.445e-04","reps":3},{"e":"cuda","impl":"cuda","mode":"tiled","sch":"bs256","N":512,"p":512,"it":618,"t":0.079783,"spread":1.5,"md":"NA","tr":0.00079,"cs":"45.7751440437","res":"2.923e-04","reps":3},{"e":"cuda","impl":"cuda","mode":"tiled","sch":"bs256","N":1024,"p":1024,"it":1145,"t":0.191119,"spread":1.3,"md":"NA","tr":0.00144,"cs":"46.6592895263","res":"5.867e-04","reps":3},{"e":"cuda","impl":"cuda","mode":"tiled","sch":"bs256","N":2048,"p":2048,"it":2176,"t":0.619712,"spread":0.7,"md":"NA","tr":0.00415,"cs":"46.2236530709","res":"1.158e-03","reps":3},{"e":"cuda","impl":"cuda","mode":"tiled","sch":"bs256","N":4096,"p":4096,"it":4098,"t":5.769543,"spread":0.3,"md":"NA","tr":0.01566,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"cudablock","impl":"cuda","mode":"row","sch":"bs1024","N":4096,"p":4096,"it":4098,"t":8.012825,"spread":0.1,"md":"NA","tr":0.01516,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"cudablock","impl":"cuda","mode":"row","sch":"bs128","N":4096,"p":4096,"it":4098,"t":4.291026,"spread":0.5,"md":"NA","tr":0.01422,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"cudablock","impl":"cuda","mode":"row","sch":"bs512","N":4096,"p":4096,"it":4098,"t":4.847988,"spread":0.2,"md":"NA","tr":0.01478,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"cudablock","impl":"cuda","mode":"row","sch":"bs64","N":4096,"p":4096,"it":4098,"t":4.226566,"spread":0.1,"md":"NA","tr":0.01457,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"cudablock","impl":"cuda","mode":"tiled","sch":"bs1024","N":4096,"p":4096,"it":4098,"t":7.541148,"spread":0.1,"md":"NA","tr":0.01414,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"cudablock","impl":"cuda","mode":"tiled","sch":"bs128","N":4096,"p":4096,"it":4098,"t":6.355089,"spread":0.2,"md":"NA","tr":0.01447,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"cudablock","impl":"cuda","mode":"tiled","sch":"bs512","N":4096,"p":4096,"it":4098,"t":5.999619,"spread":0.1,"md":"NA","tr":0.014,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"cudablock","impl":"cuda","mode":"tiled","sch":"bs64","N":4096,"p":4096,"it":4098,"t":5.762808,"spread":0.1,"md":"NA","tr":0.01396,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"mpi","impl":"mpi","mode":"allgather","sch":"16x1","N":256,"p":16,"it":332,"t":0.143713,"spread":58.4,"md":"NA","tr":0.0,"cs":"45.7401260465","res":"1.445e-04","reps":3},{"e":"mpi","impl":"mpi","mode":"allgather","sch":"16x1","N":512,"p":16,"it":618,"t":0.150851,"spread":36.5,"md":"NA","tr":0.0,"cs":"45.7751440437","res":"2.923e-04","reps":3},{"e":"mpi","impl":"mpi","mode":"allgather","sch":"16x1","N":1024,"p":16,"it":1145,"t":0.202974,"spread":14.4,"md":"NA","tr":0.0,"cs":"46.6592895263","res":"5.867e-04","reps":3},{"e":"mpi","impl":"mpi","mode":"allgather","sch":"16x1","N":2048,"p":16,"it":2176,"t":1.913179,"spread":2.7,"md":"NA","tr":0.0,"cs":"46.2236530709","res":"1.158e-03","reps":3},{"e":"mpi","impl":"mpi","mode":"allgather","sch":"16x1","N":4096,"p":16,"it":4098,"t":17.475057,"spread":3.9,"md":"NA","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"mpi","impl":"mpi","mode":"allgather","sch":"1x1","N":256,"p":1,"it":332,"t":0.013362,"spread":4.3,"md":"NA","tr":0.0,"cs":"45.7401260465","res":"1.445e-04","reps":3},{"e":"mpi","impl":"mpi","mode":"allgather","sch":"1x1","N":512,"p":1,"it":618,"t":0.105542,"spread":1.2,"md":"NA","tr":0.0,"cs":"45.7751440437","res":"2.923e-04","reps":3},{"e":"mpi","impl":"mpi","mode":"allgather","sch":"1x1","N":1024,"p":1,"it":1145,"t":0.808397,"spread":0.6,"md":"NA","tr":0.0,"cs":"46.6592895263","res":"5.867e-04","reps":3},{"e":"mpi","impl":"mpi","mode":"allgather","sch":"1x1","N":2048,"p":1,"it":2176,"t":6.96091,"spread":1.2,"md":"NA","tr":0.0,"cs":"46.2236530709","res":"1.158e-03","reps":3},{"e":"mpi","impl":"mpi","mode":"allgather","sch":"1x1","N":4096,"p":1,"it":4098,"t":50.444966,"spread":1.8,"md":"NA","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"mpi","impl":"mpi","mode":"allgather","sch":"2x1","N":256,"p":2,"it":332,"t":0.007694,"spread":14.1,"md":"NA","tr":0.0,"cs":"45.7401260465","res":"1.445e-04","reps":3},{"e":"mpi","impl":"mpi","mode":"allgather","sch":"2x1","N":512,"p":2,"it":618,"t":0.057349,"spread":1.6,"md":"NA","tr":0.0,"cs":"45.7751440437","res":"2.923e-04","reps":3},{"e":"mpi","impl":"mpi","mode":"allgather","sch":"2x1","N":1024,"p":2,"it":1145,"t":0.41644,"spread":1.2,"md":"NA","tr":0.0,"cs":"46.6592895263","res":"5.867e-04","reps":3},{"e":"mpi","impl":"mpi","mode":"allgather","sch":"2x1","N":2048,"p":2,"it":2176,"t":3.434918,"spread":0.9,"md":"NA","tr":0.0,"cs":"46.2236530709","res":"1.158e-03","reps":3},{"e":"mpi","impl":"mpi","mode":"allgather","sch":"2x1","N":4096,"p":2,"it":4098,"t":25.2929,"spread":0.6,"md":"NA","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"mpi","impl":"mpi","mode":"allgather","sch":"4x1","N":256,"p":4,"it":332,"t":0.004615,"spread":16.9,"md":"NA","tr":0.0,"cs":"45.7401260465","res":"1.445e-04","reps":3},{"e":"mpi","impl":"mpi","mode":"allgather","sch":"4x1","N":512,"p":4,"it":618,"t":0.030499,"spread":6.8,"md":"NA","tr":0.0,"cs":"45.7751440437","res":"2.923e-04","reps":3},{"e":"mpi","impl":"mpi","mode":"allgather","sch":"4x1","N":1024,"p":4,"it":1145,"t":0.218041,"spread":0.5,"md":"NA","tr":0.0,"cs":"46.6592895263","res":"5.867e-04","reps":3},{"e":"mpi","impl":"mpi","mode":"allgather","sch":"4x1","N":2048,"p":4,"it":2176,"t":1.804864,"spread":0.9,"md":"NA","tr":0.0,"cs":"46.2236530709","res":"1.158e-03","reps":3},{"e":"mpi","impl":"mpi","mode":"allgather","sch":"4x1","N":4096,"p":4,"it":4098,"t":13.708555,"spread":1.5,"md":"NA","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"mpi","impl":"mpi","mode":"allgather","sch":"8x1","N":256,"p":8,"it":332,"t":0.003885,"spread":7.1,"md":"NA","tr":0.0,"cs":"45.7401260465","res":"1.445e-04","reps":3},{"e":"mpi","impl":"mpi","mode":"allgather","sch":"8x1","N":512,"p":8,"it":618,"t":0.018835,"spread":7.9,"md":"NA","tr":0.0,"cs":"45.7751440437","res":"2.923e-04","reps":3},{"e":"mpi","impl":"mpi","mode":"allgather","sch":"8x1","N":1024,"p":8,"it":1145,"t":0.132342,"spread":2.8,"md":"NA","tr":0.0,"cs":"46.6592895263","res":"5.867e-04","reps":3},{"e":"mpi","impl":"mpi","mode":"allgather","sch":"8x1","N":2048,"p":8,"it":2176,"t":1.33819,"spread":0.9,"md":"NA","tr":0.0,"cs":"46.2236530709","res":"1.158e-03","reps":3},{"e":"mpi","impl":"mpi","mode":"allgather","sch":"8x1","N":4096,"p":8,"it":4098,"t":13.602222,"spread":0.9,"md":"NA","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"padding","impl":"omp","mode":"spmd","sch":"block","N":512,"p":16,"it":618,"t":0.013175,"spread":44.6,"md":"NA","tr":0.0,"cs":"45.7751440437","res":"2.923e-04","reps":3},{"e":"padding","impl":"omp","mode":"spmd","sch":"block","N":4096,"p":16,"it":4098,"t":15.219559,"spread":0.4,"md":"NA","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"padding","impl":"omp","mode":"spmd-nopad","sch":"block","N":512,"p":16,"it":618,"t":0.014563,"spread":62.8,"md":"NA","tr":0.0,"cs":"45.7751440437","res":"2.923e-04","reps":3},{"e":"padding","impl":"omp","mode":"spmd-nopad","sch":"block","N":4096,"p":16,"it":4098,"t":15.188161,"spread":3.7,"md":"NA","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"scaling","impl":"omp","mode":"loop","sch":"static","N":256,"p":1,"it":332,"t":0.013809,"spread":4.3,"md":"NA","tr":0.0,"cs":"45.7401260465","res":"1.445e-04","reps":3},{"e":"scaling","impl":"omp","mode":"loop","sch":"static","N":256,"p":2,"it":332,"t":0.008183,"spread":14.2,"md":"NA","tr":0.0,"cs":"45.7401260465","res":"1.445e-04","reps":3},{"e":"scaling","impl":"omp","mode":"loop","sch":"static","N":256,"p":4,"it":332,"t":0.004306,"spread":2.8,"md":"NA","tr":0.0,"cs":"45.7401260465","res":"1.445e-04","reps":3},{"e":"scaling","impl":"omp","mode":"loop","sch":"static","N":256,"p":8,"it":332,"t":0.003243,"spread":8.5,"md":"NA","tr":0.0,"cs":"45.7401260465","res":"1.445e-04","reps":3},{"e":"scaling","impl":"omp","mode":"loop","sch":"static","N":256,"p":16,"it":332,"t":0.005984,"spread":1.6,"md":"NA","tr":0.0,"cs":"45.7401260465","res":"1.445e-04","reps":3},{"e":"scaling","impl":"omp","mode":"loop","sch":"static","N":512,"p":1,"it":618,"t":0.104066,"spread":0.9,"md":"NA","tr":0.0,"cs":"45.7751440437","res":"2.923e-04","reps":3},{"e":"scaling","impl":"omp","mode":"loop","sch":"static","N":512,"p":2,"it":618,"t":0.052707,"spread":1.9,"md":"NA","tr":0.0,"cs":"45.7751440437","res":"2.923e-04","reps":3},{"e":"scaling","impl":"omp","mode":"loop","sch":"static","N":512,"p":4,"it":618,"t":0.029561,"spread":0.6,"md":"NA","tr":0.0,"cs":"45.7751440437","res":"2.923e-04","reps":3},{"e":"scaling","impl":"omp","mode":"loop","sch":"static","N":512,"p":8,"it":618,"t":0.016753,"spread":9.8,"md":"NA","tr":0.0,"cs":"45.7751440437","res":"2.923e-04","reps":3},{"e":"scaling","impl":"omp","mode":"loop","sch":"static","N":512,"p":16,"it":618,"t":0.01634,"spread":45.3,"md":"NA","tr":0.0,"cs":"45.7751440437","res":"2.923e-04","reps":3},{"e":"scaling","impl":"omp","mode":"loop","sch":"static","N":1024,"p":1,"it":1145,"t":0.79479,"spread":0.4,"md":"NA","tr":0.0,"cs":"46.6592895263","res":"5.867e-04","reps":3},{"e":"scaling","impl":"omp","mode":"loop","sch":"static","N":1024,"p":2,"it":1145,"t":0.404988,"spread":1.1,"md":"NA","tr":0.0,"cs":"46.6592895263","res":"5.867e-04","reps":3},{"e":"scaling","impl":"omp","mode":"loop","sch":"static","N":1024,"p":4,"it":1145,"t":0.208346,"spread":1.1,"md":"NA","tr":0.0,"cs":"46.6592895263","res":"5.867e-04","reps":3},{"e":"scaling","impl":"omp","mode":"loop","sch":"static","N":1024,"p":8,"it":1145,"t":0.112867,"spread":0.6,"md":"NA","tr":0.0,"cs":"46.6592895263","res":"5.867e-04","reps":3},{"e":"scaling","impl":"omp","mode":"loop","sch":"static","N":1024,"p":16,"it":1145,"t":0.079471,"spread":7.4,"md":"NA","tr":0.0,"cs":"46.6592895263","res":"5.867e-04","reps":3},{"e":"scaling","impl":"omp","mode":"loop","sch":"static","N":2048,"p":1,"it":2176,"t":6.942541,"spread":0.9,"md":"NA","tr":0.0,"cs":"46.2236530709","res":"1.158e-03","reps":3},{"e":"scaling","impl":"omp","mode":"loop","sch":"static","N":2048,"p":2,"it":2176,"t":3.347353,"spread":0.7,"md":"NA","tr":0.0,"cs":"46.2236530709","res":"1.158e-03","reps":3},{"e":"scaling","impl":"omp","mode":"loop","sch":"static","N":2048,"p":4,"it":2176,"t":1.801618,"spread":1.3,"md":"NA","tr":0.0,"cs":"46.2236530709","res":"1.158e-03","reps":3},{"e":"scaling","impl":"omp","mode":"loop","sch":"static","N":2048,"p":8,"it":2176,"t":1.213785,"spread":6.3,"md":"NA","tr":0.0,"cs":"46.2236530709","res":"1.158e-03","reps":3},{"e":"scaling","impl":"omp","mode":"loop","sch":"static","N":2048,"p":16,"it":2176,"t":1.507366,"spread":15.9,"md":"NA","tr":0.0,"cs":"46.2236530709","res":"1.158e-03","reps":3},{"e":"scaling","impl":"omp","mode":"loop","sch":"static","N":4096,"p":1,"it":4098,"t":52.779057,"spread":0.8,"md":"NA","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"scaling","impl":"omp","mode":"loop","sch":"static","N":4096,"p":2,"it":4098,"t":25.032936,"spread":1.8,"md":"NA","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"scaling","impl":"omp","mode":"loop","sch":"static","N":4096,"p":4,"it":4098,"t":13.845342,"spread":1.1,"md":"NA","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"scaling","impl":"omp","mode":"loop","sch":"static","N":4096,"p":8,"it":4098,"t":13.502925,"spread":2.7,"md":"NA","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"scaling","impl":"omp","mode":"loop","sch":"static","N":4096,"p":16,"it":4098,"t":15.735052,"spread":0.4,"md":"NA","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"scaling","impl":"omp","mode":"spmd","sch":"block","N":256,"p":1,"it":332,"t":0.014018,"spread":4.1,"md":"NA","tr":0.0,"cs":"45.7401260465","res":"1.445e-04","reps":3},{"e":"scaling","impl":"omp","mode":"spmd","sch":"block","N":256,"p":2,"it":332,"t":0.00764,"spread":4.1,"md":"NA","tr":0.0,"cs":"45.7401260465","res":"1.445e-04","reps":3},{"e":"scaling","impl":"omp","mode":"spmd","sch":"block","N":256,"p":4,"it":332,"t":0.004335,"spread":11.0,"md":"NA","tr":0.0,"cs":"45.7401260465","res":"1.445e-04","reps":3},{"e":"scaling","impl":"omp","mode":"spmd","sch":"block","N":256,"p":8,"it":332,"t":0.003343,"spread":2.2,"md":"NA","tr":0.0,"cs":"45.7401260465","res":"1.445e-04","reps":3},{"e":"scaling","impl":"omp","mode":"spmd","sch":"block","N":256,"p":16,"it":332,"t":0.005889,"spread":6.7,"md":"NA","tr":0.0,"cs":"45.7401260465","res":"1.445e-04","reps":3},{"e":"scaling","impl":"omp","mode":"spmd","sch":"block","N":512,"p":1,"it":618,"t":0.103717,"spread":0.6,"md":"NA","tr":0.0,"cs":"45.7751440437","res":"2.923e-04","reps":3},{"e":"scaling","impl":"omp","mode":"spmd","sch":"block","N":512,"p":2,"it":618,"t":0.053359,"spread":9.8,"md":"NA","tr":0.0,"cs":"45.7751440437","res":"2.923e-04","reps":3},{"e":"scaling","impl":"omp","mode":"spmd","sch":"block","N":512,"p":4,"it":618,"t":0.029296,"spread":3.1,"md":"NA","tr":0.0,"cs":"45.7751440437","res":"2.923e-04","reps":3},{"e":"scaling","impl":"omp","mode":"spmd","sch":"block","N":512,"p":8,"it":618,"t":0.016056,"spread":4.0,"md":"NA","tr":0.0,"cs":"45.7751440437","res":"2.923e-04","reps":3},{"e":"scaling","impl":"omp","mode":"spmd","sch":"block","N":512,"p":16,"it":618,"t":0.012272,"spread":18.2,"md":"NA","tr":0.0,"cs":"45.7751440437","res":"2.923e-04","reps":3},{"e":"scaling","impl":"omp","mode":"spmd","sch":"block","N":1024,"p":1,"it":1145,"t":0.796057,"spread":1.8,"md":"NA","tr":0.0,"cs":"46.6592895263","res":"5.867e-04","reps":3},{"e":"scaling","impl":"omp","mode":"spmd","sch":"block","N":1024,"p":2,"it":1145,"t":0.403101,"spread":0.2,"md":"NA","tr":0.0,"cs":"46.6592895263","res":"5.867e-04","reps":3},{"e":"scaling","impl":"omp","mode":"spmd","sch":"block","N":1024,"p":4,"it":1145,"t":0.210501,"spread":2.9,"md":"NA","tr":0.0,"cs":"46.6592895263","res":"5.867e-04","reps":3},{"e":"scaling","impl":"omp","mode":"spmd","sch":"block","N":1024,"p":8,"it":1145,"t":0.113658,"spread":3.4,"md":"NA","tr":0.0,"cs":"46.6592895263","res":"5.867e-04","reps":3},{"e":"scaling","impl":"omp","mode":"spmd","sch":"block","N":1024,"p":16,"it":1145,"t":0.078214,"spread":19.7,"md":"NA","tr":0.0,"cs":"46.6592895263","res":"5.867e-04","reps":3},{"e":"scaling","impl":"omp","mode":"spmd","sch":"block","N":2048,"p":1,"it":2176,"t":6.991282,"spread":1.2,"md":"NA","tr":0.0,"cs":"46.2236530709","res":"1.158e-03","reps":3},{"e":"scaling","impl":"omp","mode":"spmd","sch":"block","N":2048,"p":2,"it":2176,"t":3.370225,"spread":1.0,"md":"NA","tr":0.0,"cs":"46.2236530709","res":"1.158e-03","reps":3},{"e":"scaling","impl":"omp","mode":"spmd","sch":"block","N":2048,"p":4,"it":2176,"t":1.788885,"spread":2.8,"md":"NA","tr":0.0,"cs":"46.2236530709","res":"1.158e-03","reps":3},{"e":"scaling","impl":"omp","mode":"spmd","sch":"block","N":2048,"p":8,"it":2176,"t":1.230316,"spread":7.6,"md":"NA","tr":0.0,"cs":"46.2236530709","res":"1.158e-03","reps":3},{"e":"scaling","impl":"omp","mode":"spmd","sch":"block","N":2048,"p":16,"it":2176,"t":1.496686,"spread":16.5,"md":"NA","tr":0.0,"cs":"46.2236530709","res":"1.158e-03","reps":3},{"e":"scaling","impl":"omp","mode":"spmd","sch":"block","N":4096,"p":1,"it":4098,"t":52.627887,"spread":0.5,"md":"NA","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"scaling","impl":"omp","mode":"spmd","sch":"block","N":4096,"p":2,"it":4098,"t":25.147161,"spread":1.0,"md":"NA","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"scaling","impl":"omp","mode":"spmd","sch":"block","N":4096,"p":4,"it":4098,"t":13.883755,"spread":2.3,"md":"NA","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"scaling","impl":"omp","mode":"spmd","sch":"block","N":4096,"p":8,"it":4098,"t":13.482394,"spread":0.8,"md":"NA","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"scaling","impl":"omp","mode":"spmd","sch":"block","N":4096,"p":16,"it":4098,"t":15.309443,"spread":3.1,"md":"NA","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"schedule","impl":"omp","mode":"loop","sch":"dynamic;1","N":4096,"p":8,"it":4098,"t":12.909129,"spread":2.6,"md":"NA","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"schedule","impl":"omp","mode":"loop","sch":"dynamic;1","N":4096,"p":16,"it":4098,"t":14.408697,"spread":1.1,"md":"NA","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"schedule","impl":"omp","mode":"loop","sch":"dynamic;16","N":4096,"p":8,"it":4098,"t":12.912336,"spread":2.9,"md":"NA","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"schedule","impl":"omp","mode":"loop","sch":"dynamic;16","N":4096,"p":16,"it":4098,"t":14.441126,"spread":0.8,"md":"NA","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"schedule","impl":"omp","mode":"loop","sch":"dynamic;64","N":4096,"p":8,"it":4098,"t":12.97963,"spread":2.5,"md":"NA","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"schedule","impl":"omp","mode":"loop","sch":"dynamic;64","N":4096,"p":16,"it":4098,"t":14.418684,"spread":0.7,"md":"NA","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"schedule","impl":"omp","mode":"loop","sch":"static","N":4096,"p":8,"it":4098,"t":13.055363,"spread":3.7,"md":"NA","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"schedule","impl":"omp","mode":"loop","sch":"static","N":4096,"p":16,"it":4098,"t":15.223196,"spread":3.2,"md":"NA","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"seq","impl":"seq","mode":"serial","sch":"-","N":256,"p":1,"it":332,"t":0.013007,"spread":0.5,"md":"0.000e+00","tr":0.0,"cs":"45.7401260465","res":"1.445e-04","reps":3},{"e":"seq","impl":"seq","mode":"serial","sch":"-","N":512,"p":1,"it":618,"t":0.10441,"spread":0.6,"md":"0.000e+00","tr":0.0,"cs":"45.7751440437","res":"2.923e-04","reps":3},{"e":"seq","impl":"seq","mode":"serial","sch":"-","N":1024,"p":1,"it":1145,"t":0.805537,"spread":6.8,"md":"0.000e+00","tr":0.0,"cs":"46.6592895263","res":"5.867e-04","reps":3},{"e":"seq","impl":"seq","mode":"serial","sch":"-","N":2048,"p":1,"it":2176,"t":6.947631,"spread":2.9,"md":"0.000e+00","tr":0.0,"cs":"46.2236530709","res":"1.158e-03","reps":3},{"e":"seq","impl":"seq","mode":"serial","sch":"-","N":4096,"p":1,"it":4098,"t":52.770441,"spread":0.5,"md":"0.000e+00","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"sync","impl":"omp","mode":"loop","sch":"static","N":512,"p":8,"it":618,"t":0.01706,"spread":4.8,"md":"NA","tr":0.0,"cs":"45.7751440437","res":"2.923e-04","reps":3},{"e":"sync","impl":"omp","mode":"loop","sch":"static","N":4096,"p":8,"it":4098,"t":13.394775,"spread":2.6,"md":"NA","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"sync","impl":"omp","mode":"loop-critical","sch":"static","N":512,"p":8,"it":618,"t":0.044861,"spread":14.0,"md":"NA","tr":0.0,"cs":"45.7751440437","res":"2.923e-04","reps":3},{"e":"sync","impl":"omp","mode":"loop-critical","sch":"static","N":4096,"p":8,"it":4098,"t":13.179777,"spread":2.9,"md":"NA","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"sync","impl":"omp","mode":"loop-local","sch":"static","N":512,"p":8,"it":618,"t":0.017927,"spread":4.4,"md":"NA","tr":0.0,"cs":"45.7751440437","res":"2.923e-04","reps":3},{"e":"sync","impl":"omp","mode":"loop-local","sch":"static","N":4096,"p":8,"it":4098,"t":13.207478,"spread":2.6,"md":"NA","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":3},{"e":"verify","impl":"cuda","mode":"row","sch":"bs256","N":256,"p":256,"it":332,"t":0.028791,"spread":null,"md":"1.221e-15","tr":0.00061,"cs":"45.7401260465","res":"1.445e-04","reps":1},{"e":"verify","impl":"cuda","mode":"row","sch":"bs256","N":512,"p":512,"it":618,"t":0.076912,"spread":null,"md":"6.384e-16","tr":0.00098,"cs":"45.7751440437","res":"2.923e-04","reps":1},{"e":"verify","impl":"cuda","mode":"row","sch":"bs256","N":1024,"p":1024,"it":1145,"t":0.184961,"spread":null,"md":"6.106e-16","tr":0.00227,"cs":"46.6592895263","res":"5.867e-04","reps":1},{"e":"verify","impl":"cuda","mode":"row","sch":"bs256","N":2048,"p":2048,"it":2176,"t":0.652774,"spread":null,"md":"4.163e-16","tr":0.00475,"cs":"46.2236530709","res":"1.158e-03","reps":1},{"e":"verify","impl":"cuda","mode":"row","sch":"bs256","N":4096,"p":4096,"it":4098,"t":4.397191,"spread":null,"md":"3.678e-16","tr":0.01497,"cs":"45.7195055960","res":"2.316e-03","reps":1},{"e":"verify","impl":"cuda","mode":"tiled","sch":"bs256","N":256,"p":256,"it":332,"t":0.031866,"spread":null,"md":"1.221e-15","tr":0.00068,"cs":"45.7401260465","res":"1.445e-04","reps":1},{"e":"verify","impl":"cuda","mode":"tiled","sch":"bs256","N":512,"p":512,"it":618,"t":0.082601,"spread":null,"md":"6.384e-16","tr":0.00089,"cs":"45.7751440437","res":"2.923e-04","reps":1},{"e":"verify","impl":"cuda","mode":"tiled","sch":"bs256","N":1024,"p":1024,"it":1145,"t":0.243897,"spread":null,"md":"6.106e-16","tr":0.00162,"cs":"46.6592895263","res":"5.867e-04","reps":1},{"e":"verify","impl":"cuda","mode":"tiled","sch":"bs256","N":2048,"p":2048,"it":2176,"t":0.657712,"spread":null,"md":"4.163e-16","tr":0.00449,"cs":"46.2236530709","res":"1.158e-03","reps":1},{"e":"verify","impl":"cuda","mode":"tiled","sch":"bs256","N":4096,"p":4096,"it":4098,"t":5.945409,"spread":null,"md":"3.678e-16","tr":0.01534,"cs":"45.7195055960","res":"2.316e-03","reps":1},{"e":"verify","impl":"mpi","mode":"allgather","sch":"8x1","N":256,"p":8,"it":332,"t":0.003858,"spread":null,"md":"0.000e+00","tr":0.0,"cs":"45.7401260465","res":"1.445e-04","reps":1},{"e":"verify","impl":"mpi","mode":"allgather","sch":"8x1","N":512,"p":8,"it":618,"t":0.017921,"spread":null,"md":"0.000e+00","tr":0.0,"cs":"45.7751440437","res":"2.923e-04","reps":1},{"e":"verify","impl":"mpi","mode":"allgather","sch":"8x1","N":1024,"p":8,"it":1145,"t":0.131729,"spread":null,"md":"0.000e+00","tr":0.0,"cs":"46.6592895263","res":"5.867e-04","reps":1},{"e":"verify","impl":"mpi","mode":"allgather","sch":"8x1","N":2048,"p":8,"it":2176,"t":1.360579,"spread":null,"md":"0.000e+00","tr":0.0,"cs":"46.2236530709","res":"1.158e-03","reps":1},{"e":"verify","impl":"mpi","mode":"allgather","sch":"8x1","N":4096,"p":8,"it":4098,"t":13.55469,"spread":null,"md":"0.000e+00","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":1},{"e":"verify","impl":"omp","mode":"loop","sch":"static","N":256,"p":16,"it":332,"t":0.005028,"spread":null,"md":"0.000e+00","tr":0.0,"cs":"45.7401260465","res":"1.445e-04","reps":1},{"e":"verify","impl":"omp","mode":"loop","sch":"static","N":512,"p":16,"it":618,"t":0.014992,"spread":null,"md":"0.000e+00","tr":0.0,"cs":"45.7751440437","res":"2.923e-04","reps":1},{"e":"verify","impl":"omp","mode":"loop","sch":"static","N":1024,"p":16,"it":1145,"t":0.071712,"spread":null,"md":"0.000e+00","tr":0.0,"cs":"46.6592895263","res":"5.867e-04","reps":1},{"e":"verify","impl":"omp","mode":"loop","sch":"static","N":2048,"p":16,"it":2176,"t":1.256359,"spread":null,"md":"0.000e+00","tr":0.0,"cs":"46.2236530709","res":"1.158e-03","reps":1},{"e":"verify","impl":"omp","mode":"loop","sch":"static","N":4096,"p":16,"it":4098,"t":15.180439,"spread":null,"md":"0.000e+00","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":1},{"e":"verify","impl":"omp","mode":"spmd","sch":"block","N":256,"p":16,"it":332,"t":0.005938,"spread":null,"md":"0.000e+00","tr":0.0,"cs":"45.7401260465","res":"1.445e-04","reps":1},{"e":"verify","impl":"omp","mode":"spmd","sch":"block","N":512,"p":16,"it":618,"t":0.012424,"spread":null,"md":"0.000e+00","tr":0.0,"cs":"45.7751440437","res":"2.923e-04","reps":1},{"e":"verify","impl":"omp","mode":"spmd","sch":"block","N":1024,"p":16,"it":1145,"t":0.067934,"spread":null,"md":"0.000e+00","tr":0.0,"cs":"46.6592895263","res":"5.867e-04","reps":1},{"e":"verify","impl":"omp","mode":"spmd","sch":"block","N":2048,"p":16,"it":2176,"t":1.297651,"spread":null,"md":"0.000e+00","tr":0.0,"cs":"46.2236530709","res":"1.158e-03","reps":1},{"e":"verify","impl":"omp","mode":"spmd","sch":"block","N":4096,"p":16,"it":4098,"t":15.142154,"spread":null,"md":"0.000e+00","tr":0.0,"cs":"45.7195055960","res":"2.316e-03","reps":1}];
+const NS = [256, 512, 1024, 2048, 4096];
+const PS = [1, 2, 4, 8, 16];
+const SER = ['--s1','--s2','--s3','--s4','--s5','--s6','--s7','--s8'];
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const $ = id => document.getElementById(id);
+const el = (tag, attrs = {}, parent) => {
+  const n = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const k in attrs) n.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(n);
+  return n;
+};
+const h = (tag, props = {}, parent) => {
+  const n = document.createElement(tag);
+  for (const k in props) { if (k === 'text') n.textContent = props[k]; else if (k === 'style') n.style.cssText = props[k]; else n.setAttribute(k, props[k]); }
+  if (parent) parent.appendChild(n);
+  return n;
+};
+const fmt = (v, d = 2) => v == null || isNaN(v) ? '–' : v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+const fmtT = v => v >= 10 ? fmt(v, 2) + ' s' : v >= 1 ? fmt(v, 3) + ' s' : v >= 0.01 ? fmt(v, 4) + ' s' : fmt(v * 1000, 2) + ' ms';
+
+/* ---------------- data helpers ---------------- */
+const q = (f) => DATA.filter(r => Object.keys(f).every(k => r[k] === f[k]));
+const one = (f) => q(f)[0];
+const TS = {}; NS.forEach(n => TS[n] = one({ e: 'seq', N: n }).t);
+const sp = r => r ? TS[r.N] / r.t : null;
+
+/* ---------------- tooltip ---------------- */
+const tip = $('tip');
+function showTip(container, x, y, title, rows) {
+  tip.replaceChildren();
+  h('div', { class: 'tt', text: title }, tip);
+  rows.forEach(r => {
+    const d = h('div', { class: 'tr' }, tip);
+    const k = h('span', { class: r.rect ? 'key-rect' : 'key-line' }, d); k.style.background = r.color;
+    h('b', { text: r.value }, d);
+    h('i', { text: r.name }, d);
+  });
+  tip.style.display = 'block';
+  const b = container.getBoundingClientRect();
+  let left = b.left + window.scrollX + x + 14, top = b.top + window.scrollY + y - 10;
+  const w = tip.offsetWidth;
+  if (left + w > window.scrollX + document.documentElement.clientWidth - 8) left = b.left + window.scrollX + x - w - 14;
+  tip.style.left = left + 'px'; tip.style.top = top + 'px';
+}
+const hideTip = () => tip.style.display = 'none';
+
+/* ---------------- axis helpers ---------------- */
+function niceTicks(min, max, n = 5) {
+  const span = max - min || 1, step0 = span / n, mag = Math.pow(10, Math.floor(Math.log10(step0)));
+  const err = step0 / mag, step = (err >= 7.5 ? 10 : err >= 3.5 ? 5 : err >= 1.5 ? 2 : 1) * mag;
+  const t = []; for (let v = Math.ceil(min / step) * step; v <= max + step * 1e-9; v += step) t.push(+v.toFixed(10));
+  return t;
+}
+const tickLabel = v => {
+  if (v === 0) return '0';
+  if (Math.abs(v) >= 1000) return v.toLocaleString('en-US');
+  if (Math.abs(v) >= 1) return String(+v.toFixed(2));
+  return String(+v.toPrecision(2));
+};
+
+/* ---------------- line chart ---------------- */
+function lineChart(container, cfg) {
+  // cfg: xs (labels), series [{name,color,values}], yLog, yMin, yMax, xTitle, yTitle, valueFmt, refs [{name, values}], height
+  container.replaceChildren();
+  const W = Math.max(320, container.clientWidth || 520), H = cfg.height || 280;
+  const m = { l: 52, r: 18, t: 12, b: 44 };
+  const pw = W - m.l - m.r, ph = H - m.t - m.b;
+  const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': cfg.aria || cfg.yTitle }, container);
+  const all = cfg.series.flatMap(s => s.values).concat((cfg.refs || []).flatMap(r => r.values)).filter(v => v != null);
+  let yMin = cfg.yMin != null ? cfg.yMin : 0, yMax = cfg.yMax != null ? cfg.yMax : Math.max(...all) * 1.08;
+  let ticks, Y;
+  if (cfg.yLog) {
+    const lo = Math.floor(Math.log10(Math.min(...all))), hi = Math.ceil(Math.log10(Math.max(...all)));
+    yMin = Math.pow(10, lo); yMax = Math.pow(10, hi);
+    ticks = []; for (let e = lo; e <= hi; e++) ticks.push(Math.pow(10, e));
+    Y = v => m.t + ph - (Math.log10(v) - lo) / (hi - lo) * ph;
+  } else {
+    ticks = niceTicks(yMin, yMax); yMax = Math.max(yMax, ticks[ticks.length - 1]);
+    Y = v => m.t + ph - (v - yMin) / (yMax - yMin) * ph;
+  }
+  const n = cfg.xs.length, X = i => m.l + (n === 1 ? pw / 2 : i / (n - 1) * pw);
+  ticks.forEach(t => {
+    el('line', { x1: m.l, x2: m.l + pw, y1: Y(t), y2: Y(t), stroke: css('--grid'), 'stroke-width': 1 }, svg);
+    const tx = el('text', { x: m.l - 8, y: Y(t) + 4, 'text-anchor': 'end', 'font-size': 12, fill: css('--ink2'), style: 'font-variant-numeric:tabular-nums' }, svg);
+    tx.textContent = cfg.yLog ? tickLabel(t) : tickLabel(t);
+  });
+  el('line', { x1: m.l, x2: m.l + pw, y1: m.t + ph, y2: m.t + ph, stroke: css('--axis'), 'stroke-width': 1 }, svg);
+  cfg.xs.forEach((x, i) => {
+    const tx = el('text', { x: X(i), y: m.t + ph + 18, 'text-anchor': 'middle', 'font-size': 12, fill: css('--ink2') }, svg);
+    tx.textContent = x;
+  });
+  const xt = el('text', { x: m.l + pw / 2, y: H - 4, 'text-anchor': 'middle', 'font-size': 12, fill: css('--ink2') }, svg); xt.textContent = cfg.xTitle;
+  const yt = el('text', { x: 12, y: m.t + ph / 2, 'text-anchor': 'middle', 'font-size': 12, fill: css('--ink2'), transform: `rotate(-90 12 ${m.t + ph / 2})` }, svg); yt.textContent = cfg.yTitle;
+  (cfg.refs || []).forEach(r => {
+    const pts = r.values.map((v, i) => v == null ? null : `${X(i)},${Y(v)}`).filter(Boolean).join(' ');
+    el('polyline', { points: pts, fill: 'none', stroke: css('--axis'), 'stroke-width': 1.5 }, svg);
+    const li = r.values.length - 1; const lx = el('text', { x: X(li) - 4, y: Y(r.values[li]) - 6, 'text-anchor': 'end', 'font-size': 12, fill: css('--ink2') }, svg); lx.textContent = r.name;
+  });
+  cfg.series.forEach(s => {
+    const col = css(s.color);
+    const pts = s.values.map((v, i) => v == null ? null : `${X(i)},${Y(v)}`).filter(Boolean).join(' ');
+    el('polyline', { points: pts, fill: 'none', stroke: col, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, svg);
+    s.values.forEach((v, i) => { if (v != null) el('circle', { cx: X(i), cy: Y(v), r: 4, fill: col, stroke: css('--surface'), 'stroke-width': 2 }, svg); });
+  });
+  if (cfg.label) { // direct label for one series end
+    const s = cfg.series[cfg.label.series], i = cfg.label.index ?? s.values.length - 1;
+    const t = el('text', { x: X(i) + 8, y: Y(s.values[i]) + 4, 'font-size': 12, fill: css('--ink') }, svg); t.textContent = cfg.label.text;
+  }
+  const cross = el('line', { y1: m.t, y2: m.t + ph, stroke: css('--axis'), 'stroke-width': 1, visibility: 'hidden' }, svg);
+  const hit = el('rect', { x: m.l - 20, y: m.t, width: pw + 40, height: ph, fill: 'transparent', tabindex: 0, 'aria-label': 'Chart values; use arrow keys' }, svg);
+  let cur = -1;
+  const show = (i) => {
+    cur = i; const x = X(i); cross.setAttribute('x1', x); cross.setAttribute('x2', x); cross.setAttribute('visibility', 'visible');
+    const rows = cfg.series.map(s => ({ color: css(s.color), name: s.name, value: s.values[i] == null ? '–' : (cfg.valueFmt || fmt)(s.values[i]) }));
+    const sx = x * container.clientWidth / W, sy = (m.t + 20) * container.clientWidth / W;
+    showTip(container, sx, sy, (cfg.tipTitle || (v => v))(cfg.xs[i]), rows);
+  };
+  hit.addEventListener('pointermove', ev => {
+    const b = svg.getBoundingClientRect(), x = (ev.clientX - b.left) * W / b.width;
+    let best = 0, bd = 1e9; cfg.xs.forEach((_, i) => { const d = Math.abs(X(i) - x); if (d < bd) { bd = d; best = i; } });
+    show(best);
+  });
+  hit.addEventListener('pointerleave', () => { cross.setAttribute('visibility', 'hidden'); hideTip(); });
+  hit.addEventListener('focus', () => show(0));
+  hit.addEventListener('blur', () => { cross.setAttribute('visibility', 'hidden'); hideTip(); });
+  hit.addEventListener('keydown', ev => {
+    if (ev.key === 'ArrowRight') { show(Math.min(n - 1, cur + 1)); ev.preventDefault(); }
+    if (ev.key === 'ArrowLeft') { show(Math.max(0, cur - 1)); ev.preventDefault(); }
+  });
+}
+
+/* ---------------- column chart (grouped) ---------------- */
+function columnChart(container, cfg) {
+  // cfg: cats, series [{name,color,values, notes?}], yTitle, valueFmt, yMax, ref (number line, e.g. 1.0)
+  container.replaceChildren();
+  const W = Math.max(320, container.clientWidth || 520), H = cfg.height || 280;
+  const m = { l: 52, r: 14, t: 18, b: 44 };
+  const pw = W - m.l - m.r, ph = H - m.t - m.b;
+  const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': cfg.aria || cfg.yTitle }, container);
+  const all = cfg.series.flatMap(s => s.values).filter(v => v != null);
+  const ticks = niceTicks(0, cfg.yMax || Math.max(...all) * 1.1);
+  const yMax = ticks[ticks.length - 1];
+  const Y = v => m.t + ph - v / yMax * ph;
+  ticks.forEach(t => {
+    el('line', { x1: m.l, x2: m.l + pw, y1: Y(t), y2: Y(t), stroke: css('--grid'), 'stroke-width': 1 }, svg);
+    const tx = el('text', { x: m.l - 8, y: Y(t) + 4, 'text-anchor': 'end', 'font-size': 12, fill: css('--ink2'), style: 'font-variant-numeric:tabular-nums' }, svg); tx.textContent = tickLabel(t);
+  });
+  if (cfg.ref != null) {
+    el('line', { x1: m.l, x2: m.l + pw, y1: Y(cfg.ref), y2: Y(cfg.ref), stroke: css('--axis'), 'stroke-width': 1.5 }, svg);
+  }
+  const nc = cfg.cats.length, ns = cfg.series.length, band = pw / nc;
+  const bw = Math.min(24, (band * 0.72) / ns), gap = 2;
+  const groupW = ns * bw + (ns - 1) * gap;
+  cfg.cats.forEach((c, ci) => {
+    const cx = m.l + band * ci + band / 2;
+    const tx = el('text', { x: cx, y: m.t + ph + 18, 'text-anchor': 'middle', 'font-size': 12, fill: css('--ink2') }, svg); tx.textContent = c;
+    cfg.series.forEach((s, si) => {
+      const v = s.values[ci]; if (v == null) return;
+      const x = cx - groupW / 2 + si * (bw + gap), y = Y(v), hgt = m.t + ph - y, r = Math.min(4, bw / 2, hgt);
+      const col = css(s.color);
+      const path = `M${x},${m.t + ph} V${y + r} Q${x},${y} ${x + r},${y} H${x + bw - r} Q${x + bw},${y} ${x + bw},${y + r} V${m.t + ph} Z`;
+      const bar = el('path', { d: path, fill: col, tabindex: 0, 'aria-label': `${c}, ${s.name}: ${(cfg.valueFmt || fmt)(v)}` }, svg);
+      const hitr = el('rect', { x: x - gap, y: Math.min(y, m.t + ph - 24), width: bw + 2 * gap, height: Math.max(hgt, 24), fill: 'transparent' }, svg);
+      const on = () => {
+        bar.setAttribute('opacity', 0.75);
+        const rows = [{ color: col, name: s.name, value: (cfg.valueFmt || fmt)(v), rect: true }];
+        if (s.notes && s.notes[ci]) rows.push({ color: 'transparent', name: s.notes[ci], value: '' });
+        const k = container.clientWidth / W; showTip(container, (x + bw) * k, y * k, c, rows);
+      };
+      const off = () => { bar.setAttribute('opacity', 1); hideTip(); };
+      [bar, hitr].forEach(t => { t.addEventListener('pointermove', on); t.addEventListener('pointerleave', off); });
+      bar.addEventListener('focus', on); bar.addEventListener('blur', off);
+      if (cfg.labels) { const lt = el('text', { x: x + bw / 2, y: y - 5, 'text-anchor': 'middle', 'font-size': 11, fill: css('--ink') }, svg); lt.textContent = (cfg.labelFmt || cfg.valueFmt || fmt)(v); lt.setAttribute('pointer-events', 'none'); }
+    });
+  });
+  el('line', { x1: m.l, x2: m.l + pw, y1: m.t + ph, y2: m.t + ph, stroke: css('--axis'), 'stroke-width': 1 }, svg);
+  const xt = el('text', { x: m.l + pw / 2, y: H - 4, 'text-anchor': 'middle', 'font-size': 12, fill: css('--ink2') }, svg); xt.textContent = cfg.xTitle || '';
+  const yt = el('text', { x: 12, y: m.t + ph / 2, 'text-anchor': 'middle', 'font-size': 12, fill: css('--ink2'), transform: `rotate(-90 12 ${m.t + ph / 2})` }, svg); yt.textContent = cfg.yTitle;
+}
+
+/* ---------------- card with legend + table toggle ---------------- */
+const RENDER = [];
+function card(parent, title, note, draw, table, legend, rectKeys) {
+  const c = h('div', { class: 'card' }, parent);
+  const head = h('div', { class: 'cardhead' }, c);
+  const t = h('div', {}, head); h('h3', { text: title }, t); if (note) h('div', { class: 'note', text: note }, t);
+  const btn = h('button', { class: 'tbtn', text: 'Show table', 'aria-expanded': 'false' }, head);
+  if (legend && legend.length > 1) {
+    const lg = h('div', { class: 'legend' }, c);
+    legend.forEach(s => { const sp_ = h('span', {}, lg); const k = h('span', { class: rectKeys ? 'key-rect' : 'key-line' }, sp_); k.style.background = `var(${s.color})`; h('span', { text: s.name }, sp_); });
+  }
+  const ch = h('div', { class: 'chart' }, c);
+  const tw = h('div', { class: 'tablewrap', style: 'display:none' }, c);
+  const tb = h('table', {}, tw);
+  const thead = h('tr', {}, h('thead', {}, tb)); table.head.forEach(x => h('th', { text: x }, thead));
+  const tbody = h('tbody', {}, tb); table.rows.forEach(r => { const tr = h('tr', {}, tbody); r.forEach(x => h('td', { text: x }, tr)); });
+  btn.addEventListener('click', () => { const open = tw.style.display === 'none'; tw.style.display = open ? '' : 'none'; btn.textContent = open ? 'Hide table' : 'Show table'; btn.setAttribute('aria-expanded', open); });
+  const r = () => draw(ch); RENDER.push(r); r();
+  return c;
+}
+
+/* ---------------- header + KPIs ---------------- */
+$('hw').textContent = 'Measured on one laptop: AMD Ryzen 7 7435HS (8 cores, 16 threads, 16 MB L3), 20 GB DDR5-4800, NVIDIA GeForce RTX 4060 Laptop GPU (24 SMs), Windows 11; MSVC /O2 with /openmp:llvm, MS-MPI 10.1, CUDA 13.';
+function bestOf(rows, label) { let b = null; rows.forEach(r => { const s = sp(r); if (!b || s > b.s) b = { s, r }; }); return b; }
+const OMP_ROWS = DATA.filter(r => r.impl === 'omp' && (r.e === 'scaling' || r.e === 'schedule'));
+const MPI_ROWS = DATA.filter(r => r.e === 'mpi');
+const CUDA_ROWS = DATA.filter(r => r.e === 'cuda' || r.e === 'cudablock');
+const cfgName = r => r.impl === 'omp' ? `${r.mode === 'spmd' ? 'SPMD' : 'loop'}${r.sch.startsWith('dynamic') ? ' dynamic' : ''}, ${r.p} threads`
+  : r.impl === 'mpi' ? `${r.p} processes` : `${r.mode} kernel, ${r.sch.slice(2)} threads per block`;
+(function kpis() {
+  const box = $('kpis');
+  const tile = (lab, val, sub) => { const t = h('div', { class: 'tile' }, box); h('div', { class: 'lab', text: lab }, t); h('div', { class: 'val', text: val }, t); h('div', { class: 'sub', text: sub }, t); };
+  const bo = bestOf(OMP_ROWS), bm = bestOf(MPI_ROWS), bc = bestOf(CUDA_ROWS), s4 = one({ e: 'seq', N: 4096 });
+  tile('Best OpenMP speedup', fmt(bo.s) + '×', `N = ${bo.r.N}, ${cfgName(bo.r)}`);
+  tile('Best CUDA speedup', fmt(bc.s) + '×', `N = ${bc.r.N}, ${cfgName(bc.r)}`);
+  tile('Best MPI speedup', fmt(bm.s) + '×', `N = ${bm.r.N}, ${cfgName(bm.r)}`);
+  tile('Sequential time at N = 4096', fmt(s4.t, 1) + ' s', `${s4.it.toLocaleString('en-US')} iterations to converge`);
+})();
+
+/* ================= section 1: simulator ================= */
+const SN = 64;
+/* same generator as jacobi_common.h (SplitMix64, position based) */
+const M64 = (1n << 64n) - 1n;
+function splitmix64(z) {
+  z = (z + 0x9E3779B97F4A7C15n) & M64;
+  z = ((z ^ (z >> 30n)) * 0xBF58476D1CE4E5B9n) & M64;
+  z = ((z ^ (z >> 27n)) * 0x94D049BB133111EBn) & M64;
+  return z ^ (z >> 31n);
+}
+const SEED = 2026n;
+const randInt = (stream, index, range) => Number(splitmix64(SEED ^ splitmix64(((stream << 56n) ^ index) & M64)) % BigInt(range)) + 1;
+function buildSystem(n) {
+  const A = new Float64Array(n * n), b = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    let rs = 0;
+    for (let j = 0; j < n; j++) if (j !== i) { const v = randInt(1n, BigInt(i * n + j), 10) / 10; A[i * n + j] = v; rs += Math.abs(v); }
+    A[i * n + i] = rs + randInt(2n, BigInt(i), 10);
+    b[i] = randInt(3n, BigInt(i), 100);
+  }
+  return { A, b };
+}
+const SYS = buildSystem(SN);
+function jacobiIter(xo, xn) { // same operation order as jacobi_seq.c
+  let diff = 0;
+  for (let i = 0; i < SN; i++) {
+    let s = 0; const o = i * SN;
+    for (let j = 0; j < SN; j++) s += SYS.A[o + j] * xo[j];
+    s -= SYS.A[o + i] * xo[i];
+    xn[i] = (SYS.b[i] - s) / SYS.A[o + i];
+    const d = Math.abs(xn[i] - xo[i]); if (d > diff) diff = d;
+  }
+  return diff;
+}
+
+const METHODS = {
+  seq: { name: 'Sequential', wl: 'Workers', wn: 'Core', workers: [1] },
+  loop: { name: 'OpenMP loop (static)', wl: 'Threads', wn: 'Thread', workers: [2, 4, 8] },
+  dyn: { name: 'OpenMP loop (dynamic, 4)', wl: 'Threads', wn: 'Thread', workers: [2, 4, 8] },
+  spmd: { name: 'OpenMP SPMD', wl: 'Threads', wn: 'Thread', workers: [2, 4, 8] },
+  mpi: { name: 'MPI', wl: 'Processes', wn: 'Rank', workers: [2, 4, 8] },
+  cuda: { name: 'CUDA (row kernel)', wl: 'Threads per block', wn: 'Block', workers: [8, 16, 32] },
+};
+const S = { method: 'spmd', W: 4, slow: false, speed: 2, playing: true };
+let sim;
+function resetSim() {
+  const nW = S.method === 'seq' ? 1 : S.method === 'cuda' ? SN / S.W : S.W;
+  sim = { iter: 0, phase: 'compute', sub: 0, t: 0, owner: new Int16Array(SN).fill(-1), done: new Uint8Array(SN),
+    nW, cur: new Array(nW).fill(-1), prog: new Array(nW).fill(0), assigned: [], next: 0, wait: new Array(nW).fill(0),
+    busyTicks: 0, idleTicks: 0, xo: new Float64Array(SN), xn: new Float64Array(SN), diffs: [], converged: false, gathered: 0, copy: 0 };
+  for (let w = 0; w < nW; w++) {
+    const first = Math.floor(SN * w / nW), last = Math.floor(SN * (w + 1) / nW);
+    sim.assigned.push({ first, last, rows: [] });
+  }
+  if (S.method === 'dyn') sim.assigned.forEach(a => { a.first = a.last = 0; });
+  startIteration();
+  drawConv(); render();
+}
+function startIteration() {
+  sim.owner.fill(-1); sim.done.fill(0); sim.next = 0; sim.phase = 'compute'; sim.sub = 0; sim.gathered = 0; sim.copy = 0;
+  sim.cur.fill(-1); sim.prog.fill(0); sim.wait.fill(0);
+  sim.queue = sim.assigned.map(a => { const r = []; for (let i = a.first; i < a.last; i++) r.push(i); return r; });
+}
+const speedOf = w => (S.slow && w === 1 && S.method !== 'seq' && S.method !== 'cuda') ? 0.45 : 1;
+const ROW_TICKS = 3; // ticks to compute one row (illustrative)
+function takeChunk(w) { // dynamic schedule: shared counter, chunk of 4 rows
+  if (sim.next >= SN) return false;
+  for (let i = sim.next; i < Math.min(SN, sim.next + 4); i++) sim.queue[w].push(i);
+  sim.next += 4; return true;
+}
+function tick() {
+  if (sim.converged) return;
+  sim.t++;
+  if (sim.phase === 'compute') {
+    let active = 0;
+    if (S.method === 'cuda') {
+      // every block runs at the same time; all threads of a block advance their dot products together
+      const SMs = 4; // illustrative: 4 SMs, one block each at a time
+      for (let w = 0; w < sim.nW; w++) {
+        const a = sim.assigned[w]; const slot = Math.floor(w / SMs) ;
+        if (sim.wave == null) sim.wave = 0;
+        if (slot !== sim.wave) { sim.wait[w]++; continue; }
+        sim.prog[w] += 1 / (ROW_TICKS * 3);
+        for (let i = a.first; i < a.last; i++) sim.owner[i] = w;
+        if (sim.prog[w] >= 1) { sim.prog[w] = 1; for (let i = a.first; i < a.last; i++) sim.done[i] = 1; }
+        else active++;
+      }
+      const waveDone = sim.assigned.every((a, w) => Math.floor(w / SMs) !== sim.wave || sim.prog[w] >= 1);
+      if (waveDone) { sim.wave++; if (sim.wave * SMs >= sim.nW) { sim.wave = null; sim.phase = 'sync'; sim.sub = 0; } }
+      return;
+    }
+    for (let w = 0; w < sim.nW; w++) {
+      if (sim.cur[w] < 0) {
+        if (!sim.queue[w].length && S.method === 'dyn') takeChunk(w);
+        if (sim.queue[w].length) { sim.cur[w] = sim.queue[w].shift(); sim.prog[w] = 0; sim.owner[sim.cur[w]] = w; }
+      }
+      if (sim.cur[w] >= 0) {
+        active++; sim.busyTicks++;
+        sim.prog[w] += speedOf(w) / ROW_TICKS;
+        if (sim.prog[w] >= 1) { sim.done[sim.cur[w]] = 1; sim.cur[w] = -1; }
+      } else { sim.wait[w]++; sim.idleTicks++; }
+    }
+    if (sim.done.every(v => v)) { sim.phase = 'sync'; sim.sub = 0; }
+    return;
+  }
+  // synchronisation phases
+  sim.sub++;
+  const SYNC_LEN = { seq: 4, loop: 6, dyn: 6, spmd: 10, mpi: 16, cuda: 14 }[S.method];
+  if (S.method === 'mpi') sim.gathered = Math.min(1, sim.sub / 10);
+  if (S.method === 'cuda') sim.copy = Math.min(1, Math.max(0, (sim.sub - 3) / 7));
+  if (sim.sub >= SYNC_LEN) {
+    const d = jacobiIter(sim.xo, sim.xn); [sim.xo, sim.xn] = [sim.xn, sim.xo];
+    sim.iter++; sim.diffs.push(d); drawConv();
+    if (d < 1e-6 || sim.iter >= 10000) { sim.converged = true; sim.phase = 'done'; }
+    else startIteration();
+  }
+}
+function finishSim() {
+  while (!sim.converged) {
+    const d = jacobiIter(sim.xo, sim.xn); [sim.xo, sim.xn] = [sim.xn, sim.xo];
+    sim.iter++; sim.diffs.push(d);
+    if (d < 1e-6) sim.converged = true;
+  }
+  sim.phase = 'done'; sim.done.fill(1);
+  for (let i = 0; i < SN; i++) if (sim.owner[i] < 0) {
+    if (S.method === 'dyn') sim.owner[i] = Math.floor(i / 4) % sim.nW;
+    else sim.owner[i] = sim.assigned.findIndex(a => i >= a.first && i < a.last);
+  }
+  drawConv(); render();
+}
+
+const PHASES = {
+  seq: { compute: ['One core computes every row in order', 'for (i = 0; i < n; i++) x_new[i] = (b[i] − Σ a_ij·x_old[j]) / a_ii;'],
+    sync: ['Swap the two vectors and test convergence', 'swap(x_old, x_new);  if (diff < tol) break;'] },
+  loop: { compute: ['Fork: the rows are split into equal blocks (schedule(static))', '#pragma omp parallel for schedule(static) reduction(max:diff)'],
+    sync: ['Implicit barrier at the end of the loop; the private copies of diff are combined', 'join → diff = max(private diffs) → swap → test'] },
+  dyn: { compute: ['Fork: each thread takes the next chunk of 4 rows when it is free (schedule(dynamic, 4))', '#pragma omp parallel for schedule(dynamic, 4) reduction(max:diff)'],
+    sync: ['Implicit barrier at the end of the loop; the private copies of diff are combined', 'join → diff = max(private diffs) → swap → test'] },
+  spmd: { compute: ['One parallel region for the whole solve; each thread updates its own block of rows', 'first = n*id/nt;  last = n*(id+1)/nt;  partial[id*stride] = max change'],
+    sync: ['#pragma omp barrier, then one thread (single) combines partial[], swaps and tests', '#pragma omp barrier\n#pragma omp single { diff = max(partial[]); swap; stop = diff < tol; }'] },
+  mpi: { compute: ['Each process updates its own rows in its own memory', 'for (li = 0; li < local_n; li++) update row first + li;'],
+    sync: ['MPI_Allgatherv copies every block of x_new to every process, then MPI_Allreduce(MPI_MAX)', 'MPI_Allgatherv(MPI_IN_PLACE, …, x_new, row_counts, row_displs, …);\nMPI_Allreduce(&local_diff, &diff, 1, MPI_DOUBLE, MPI_MAX, …);'] },
+  cuda: { compute: ['One kernel launch: one GPU thread per row, blocks run on the SMs', 'i = blockIdx.x * blockDim.x + threadIdx.x;  x_new[i] = …;  change[i] = |x_new[i] − x_old[i]|;'],
+    sync: ['Kernel ends; change[] (N values) is copied to the CPU, which finds the maximum', 'cudaMemcpy(change, d_change, n*sizeof(double), cudaMemcpyDeviceToHost);\ndiff = max(change[]);  swap(d_xo, d_xn);'] },
+};
+function render() {
+  const M = METHODS[S.method], ph = PHASES[S.method];
+  const p = sim.phase === 'done' ? ['Converged', `|x_new − x_old| < 10⁻⁶ after ${sim.iter} iterations`] : ph[sim.phase === 'compute' ? 'compute' : 'sync'];
+  $('phaseT').textContent = (sim.phase === 'done' ? '' : `Iteration ${sim.iter + 1}: `) + p[0];
+  $('phaseC').textContent = p[1];
+  // rows
+  const svg = $('rowsSvg'); svg.replaceChildren();
+  const rh = 5, gap = 1, x0 = 62;
+  for (let i = 0; i < SN; i++) {
+    const y = i * (rh + gap) + 8;
+    const o = sim.owner[i];
+    const col = o >= 0 ? css(SER[(S.method === 'cuda' ? o : o) % 8]) : css('--track');
+    const r = el('rect', { x: x0, y, width: 150, height: rh, rx: 1.5, fill: col, opacity: (sim.done[i] || sim.phase !== 'compute') ? 1 : (o >= 0 ? 0.45 : 1) }, svg);
+    if (sim.phase === 'compute' && !sim.done[i] && o >= 0) r.setAttribute('opacity', 0.45 + 0.55 * Math.min(1, sim.prog[o]));
+  }
+  for (let i = 0; i <= SN; i += 16) {
+    const t = el('text', { x: x0 - 8, y: Math.min(i, SN - 1) * (rh + gap) + 8 + 5, 'text-anchor': 'end', 'font-size': 11, fill: css('--ink2') }, svg);
+    t.textContent = 'row ' + Math.min(i, SN - 1);
+  }
+  // block boundaries
+  if (S.method !== 'dyn') sim.assigned.forEach((a, w) => {
+    const y = a.first * (rh + gap) + 8, y2 = a.last * (rh + gap) + 8 - gap;
+    el('line', { x1: x0 + 156, x2: x0 + 156, y1: y, y2: y2, stroke: css(SER[w % 8]), 'stroke-width': 2, 'stroke-linecap': 'round' }, svg);
+    if (sim.nW <= 8) { const t = el('text', { x: x0 + 162, y: (y + y2) / 2 + 4, 'font-size': 11, fill: css('--ink2') }, svg); t.textContent = `${M.wn} ${w}`; }
+  });
+  // workers
+  const wb = $('workers'); wb.replaceChildren();
+  const shown = Math.min(sim.nW, 8);
+  for (let w = 0; w < shown; w++) {
+    const r = h('div', { class: 'wk' }, wb);
+    const nm = h('span', {}, r); const k = h('span', { class: 'key-rect' }, nm); k.style.background = `var(${SER[w % 8]})`; k.style.marginRight = '6px';
+    nm.appendChild(document.createTextNode(`${M.wn} ${w}`));
+    const bar = h('div', { class: 'bar' }, r); const f = h('div', {}, bar);
+    let doneRows = 0, total = 0;
+    if (S.method === 'dyn') { for (let i = 0; i < SN; i++) if (sim.owner[i] === w) { total++; if (sim.done[i]) doneRows++; } }
+    else { const a = sim.assigned[w]; total = a.last - a.first; for (let i = a.first; i < a.last; i++) if (sim.done[i]) doneRows++; }
+    f.style.width = Math.min(100, (S.method === 'dyn' ? doneRows / (SN / sim.nW * 1.5) : (total ? doneRows / total : 0)) * 100) + '%';
+    f.style.background = `var(${SER[w % 8]})`;
+    let st;
+    if (sim.phase === 'done') st = 'finished';
+    else if (sim.phase !== 'compute') st = S.method === 'mpi' ? 'in MPI_Allgatherv / Allreduce' : S.method === 'cuda' ? 'kernel finished' : (S.method === 'spmd' && w === 0) ? 'running the single block' : 'waiting at the barrier';
+    else if (S.method === 'cuda') st = sim.prog[w] >= 1 ? 'done' : sim.prog[w] > 0 ? `${sim.assigned[w].last - sim.assigned[w].first} threads computing` : 'waiting for a free SM';
+    else st = sim.cur[w] >= 0 ? `row ${sim.cur[w]}` : (sim.queue[w].length ? 'next row' : 'waiting at the barrier');
+    h('span', { class: 'st', text: (S.method === 'dyn' && sim.phase === 'compute' ? `${doneRows} rows · ` : '') + st }, r);
+  }
+  if (sim.nW > 8) h('div', { class: 'st', text: `… ${sim.nW - 8} more blocks`, style: 'font-size:12px;color:var(--ink2)' }, wb);
+  // stats
+  const stb = $('simStats'); stb.replaceChildren();
+  const stat = (l, v) => { const s = h('span', {}, stb); s.appendChild(document.createTextNode(l + ' ')); h('b', { text: v }, s); };
+  stat('Iterations', String(sim.iter));
+  stat('Largest change', sim.diffs.length ? sim.diffs[sim.diffs.length - 1].toExponential(2) : '–');
+  if (S.method !== 'seq' && S.method !== 'cuda') stat('Worker time spent waiting', (sim.busyTicks + sim.idleTicks ? Math.round(sim.idleTicks / (sim.busyTicks + sim.idleTicks) * 100) : 0) + '%');
+  if (sim.converged) {
+    const sum = sim.xo.reduce((a, v) => a + v, 0);
+    stat('Σx', sum.toFixed(10));
+    const s = h('span', { class: Math.abs(sum - 46.4067688146) < 5e-11 && sim.iter === 115 ? 'ok' : '' }, stb);
+    s.textContent = Math.abs(sum - 46.4067688146) < 5e-11 && sim.iter === 115 ? '✓ same as jacobi_seq.exe 64 (115 iterations, Σx = 46.4067688146)' : 'jacobi_seq.exe 64: 115 iterations, Σx = 46.4067688146';
+  }
+  drawMem();
+}
+function drawMem() {
+  const svg = $('memSvg'); svg.replaceChildren();
+  const ink2 = css('--ink2');
+  const vec = (x, y, w, label, fillFn) => {
+    const cw = w / SN;
+    for (let i = 0; i < SN; i++) el('rect', { x: x + i * cw, y, width: Math.max(1, cw - 0.6), height: 14, fill: fillFn(i) }, svg);
+    const t = el('text', { x, y: y - 5, 'font-size': 11.5, fill: ink2 }, svg); t.textContent = label;
+  };
+  const ownerCol = i => { const o = sim.owner[i]; return (o >= 0 && (sim.done[i] || sim.phase !== 'compute')) ? css(SER[o % 8]) : css('--track'); };
+  if (S.method === 'mpi') {
+    $('memTitle').textContent = 'Distributed memory: every process keeps its own full copy of x';
+    const P = sim.nW, w = 760 / Math.min(P, 4) - 14;
+    for (let p = 0; p < P; p++) {
+      const col = p % 4, row = Math.floor(p / 4), x = col * (w + 14), y = 20 + row * 48;
+      vec(x, y, w, `Rank ${p}: x_new`, i => {
+        const o = sim.owner[i]; if (o < 0) return css('--track');
+        if (o === p) return (sim.done[i] || sim.phase !== 'compute') ? css(SER[o % 8]) : css('--track');
+        return (sim.phase !== 'compute' && sim.gathered >= 0.999) || sim.phase === 'done' ? css(SER[o % 8]) : css('--track');
+      });
+    }
+    svg.setAttribute('viewBox', `0 0 760 ${P > 4 ? 116 : 68}`);
+  } else if (S.method === 'cuda') {
+    $('memTitle').textContent = 'GPU memory holds A, x_old, x_new and change[]; only change[] goes to the CPU each iteration';
+    vec(0, 20, 360, 'GPU: x_new', ownerCol);
+    vec(0, 62, 360, 'GPU: change[]', ownerCol);
+    vec(400, 62, 360, 'CPU: copy of change[] (for the convergence test)', i => (sim.phase === 'done' || (sim.phase !== 'compute' && i / SN < sim.copy)) ? css('--axis') : css('--track'));
+    svg.setAttribute('viewBox', '0 0 760 90');
+  } else {
+    $('memTitle').textContent = S.method === 'seq' ? 'One vector in memory' : 'Shared memory: one x_new that every thread can read directly — nothing has to be copied';
+    vec(0, 20, 760, 'x_new (shared)', ownerCol);
+    if (S.method === 'spmd') {
+      const t = el('text', { x: 0, y: 60, 'font-size': 11.5, fill: ink2 }, svg); t.textContent = 'partial[] — one slot per thread, 64 bytes apart (padding against false sharing)';
+      for (let w = 0; w < sim.nW; w++) {
+        el('rect', { x: w * 92, y: 66, width: 84, height: 14, rx: 3, fill: css(SER[w % 8]), opacity: sim.phase === 'compute' ? 0.55 : 1 }, svg);
+      }
+      svg.setAttribute('viewBox', '0 0 760 86');
+    } else svg.setAttribute('viewBox', '0 0 760 42');
+  }
+}
+function drawConv() {
+  const c = $('convChart'); if (!c.clientWidth) return;
+  const its = Math.max(sim.diffs.length, 1), xs = [], vals = [];
+  const total = 115;
+  for (let i = 1; i <= total; i++) { xs.push(i); vals.push(sim.diffs[i - 1] ?? null); }
+  // custom small log chart
+  c.replaceChildren();
+  const W = c.clientWidth, H = 170, m = { l: 52, r: 12, t: 8, b: 30 }, pw = W - m.l - m.r, ph = H - m.t - m.b;
+  const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Largest change per iteration' }, c);
+  const lo = -7, hi = 2, Y = v => m.t + ph - (Math.log10(v) - lo) / (hi - lo) * ph, X = i => m.l + (i - 1) / (total - 1) * pw;
+  for (let e = lo; e <= hi; e += 3) {
+    el('line', { x1: m.l, x2: m.l + pw, y1: Y(10 ** e), y2: Y(10 ** e), stroke: css('--grid') }, svg);
+    const t = el('text', { x: m.l - 6, y: Y(10 ** e) + 4, 'text-anchor': 'end', 'font-size': 11, fill: css('--ink2') }, svg); t.textContent = '10' + String(e).split('').map(ch => '⁰¹²³⁴⁵⁶⁷⁸⁹'[+ch] ?? '⁻').join('');
+  }
+  el('line', { x1: m.l, x2: m.l + pw, y1: Y(1e-6), y2: Y(1e-6), stroke: css('--axis'), 'stroke-width': 1.5 }, svg);
+  const tl = el('text', { x: m.l + pw, y: Y(1e-6) - 5, 'text-anchor': 'end', 'font-size': 11, fill: css('--ink2') }, svg); tl.textContent = 'tolerance';
+  [1, 20, 40, 60, 80, 100, 115].forEach(i => { const t = el('text', { x: X(i), y: H - 10, 'text-anchor': 'middle', 'font-size': 11, fill: css('--ink2') }, svg); t.textContent = i; });
+  const pts = vals.map((v, i) => v == null ? null : `${X(i + 1)},${Y(Math.max(v, 1e-7))}`).filter(Boolean).join(' ');
+  if (pts) el('polyline', { points: pts, fill: 'none', stroke: css('--s1'), 'stroke-width': 2, 'stroke-linejoin': 'round' }, svg);
+  if (sim.diffs.length) { const i = sim.diffs.length; el('circle', { cx: X(i), cy: Y(Math.max(sim.diffs[i - 1], 1e-7)), r: 4, fill: css('--s1'), stroke: css('--surface'), 'stroke-width': 2 }, svg); }
+  const xt = el('text', { x: m.l + pw / 2, y: H, 'text-anchor': 'middle', 'font-size': 11, fill: css('--ink2') }, svg); xt.textContent = '';
+}
+
+/* controls */
+function seg(container, items, active, onPick) {
+  container.replaceChildren();
+  items.forEach(([key, label]) => {
+    const b = h('button', { text: label, 'aria-pressed': String(key === active) }, container);
+    if (key === active) b.classList.add('on');
+    b.addEventListener('click', () => onPick(key));
+  });
+}
+function buildControls() {
+  seg($('methodSeg'), Object.entries(METHODS).map(([k, v]) => [k, v.name]), S.method, k => {
+    S.method = k; const ws = METHODS[k].workers; if (!ws.includes(S.W)) S.W = ws[Math.min(1, ws.length - 1)];
+    buildControls(); resetSim();
+  });
+  const M = METHODS[S.method];
+  $('wLbl').textContent = M.wl;
+  seg($('workerSeg'), M.workers.map(w => [w, S.method === 'cuda' ? `${w} (${SN / w} blocks)` : String(w)]), S.W, w => { S.W = w; buildControls(); resetSim(); });
+  $('slowWrap').style.display = (S.method === 'seq' || S.method === 'cuda') ? 'none' : '';
+  seg($('speedSeg'), [[1, '1×'], [2, '2×'], [4, '4×'], [10, '10×']], S.speed, s => { S.speed = s; buildControls(); });
+}
+$('slow').addEventListener('change', e => { S.slow = e.target.checked; resetSim(); });
+$('play').addEventListener('click', () => { S.playing = !S.playing; $('play').textContent = S.playing ? 'Pause' : 'Play'; $('play').classList.toggle('on', S.playing); });
+$('step').addEventListener('click', () => { S.playing = false; $('play').textContent = 'Play'; $('play').classList.remove('on');
+  if (sim.converged) return; const it = sim.iter; let guard = 0; while (sim.iter === it && !sim.converged && guard++ < 5000) tick(); render(); });
+$('reset').addEventListener('click', () => resetSim());
+$('finish').addEventListener('click', () => finishSim());
+let lastT = 0, acc = 0;
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+if (reduceMotion) { S.playing = false; }
+function loop(ts) {
+  if (S.playing && !sim.converged) {
+    acc += (ts - lastT) * S.speed / 60; let n = 0;
+    while (acc >= 1 && n < 400) { tick(); acc -= 1; n++; }
+    if (n) render();
+  }
+  lastT = ts; requestAnimationFrame(loop);
+}
+
+/* ================= section 2: measured results ================= */
+const TABS = [['seq', 'Sequential'], ['omp', 'OpenMP'], ['mpi', 'MPI'], ['cuda', 'CUDA'], ['cmp', 'Comparison'], ['extra', 'OpenMP experiments'], ['verify', 'Correctness']];
+let tab = 'cmp';
+const nLabel = n => 'N = ' + n.toLocaleString('en-US');
+function renderTab() {
+  seg($('tabSeg'), TABS, tab, k => { tab = k; renderTab(); });
+  const body = $('tabBody'); body.replaceChildren(); RENDER.length = 0;
+  if (tab === 'seq') {
+    const rows = NS.map(n => one({ e: 'seq', N: n }));
+    card(body, 'Sequential time Ts against matrix size', 'Each doubling of N multiplies the time by about 8: N² work per iteration times about 2N iterations.',
+      c => lineChart(c, { xs: NS.map(String), series: [{ name: 'Sequential', color: '--s1', values: rows.map(r => r.t) }], yLog: true, xTitle: 'Matrix size N', yTitle: 'Time Ts (s, log scale)', valueFmt: fmtT, tipTitle: x => 'N = ' + x }),
+      { head: ['N', 'Matrix (MB)', 'Iterations', 'Ts (s)', 'Time per iteration (ms)', 'Bandwidth (GB/s)'],
+        rows: rows.map(r => [r.N, fmt(8 * r.N * r.N / 1048576, 1), r.it.toLocaleString('en-US'), fmt(r.t, 4), fmt(r.t / r.it * 1000, 3), fmt(8 * r.N * r.N * r.it / r.t / 1e9, 1)]) });
+  }
+  if (tab === 'omp') {
+    const ctl = h('div', { class: 'row' }, body); h('span', { class: 'lbl', text: 'Model' }, ctl);
+    const sg = h('div', { class: 'seg' }, ctl);
+    const draw = (model) => {
+      seg(sg, [['spmd', 'SPMD'], ['loop', 'Loop (parallel for)']], model, m => { while (body.children.length > 1) body.lastChild.remove(); RENDER.length = 0; draw(m); });
+      const mode = model, sch = model === 'spmd' ? 'block' : 'static';
+      const series = NS.map((n, i) => ({ name: nLabel(n), color: SER[i], values: PS.map(p => sp(one({ e: 'scaling', mode, sch, N: n, p }))) }));
+      const tableRows = NS.map(n => [n].concat(PS.map(p => { const r = one({ e: 'scaling', mode, sch, N: n, p }); return `${fmt(sp(r))} (${fmt(sp(r) / p)})`; })));
+      const g = h('div', { class: 'grid2' }, body);
+      card(g, `Speedup, ${model === 'spmd' ? 'SPMD' : 'loop'} model`, 'Grey line: ideal speedup S = p. 8 cores; 16 = 8 cores with 2 SMT threads each.',
+        c => lineChart(c, { xs: PS.map(String), series, refs: [{ name: 'ideal', values: PS.slice() }], xTitle: 'Threads p', yTitle: 'Speedup', tipTitle: x => x + ' threads' }),
+        { head: ['N'].concat(PS.map(p => `p = ${p}: S (E)`)), rows: tableRows }, series);
+      card(g, 'Efficiency E = S / p', 'Large matrices fall to about 0.5 at 8 threads: the memory bandwidth is saturated.',
+        c => lineChart(c, { xs: PS.map(String), series: NS.map((n, i) => ({ name: nLabel(n), color: SER[i], values: PS.map(p => sp(one({ e: 'scaling', mode, sch, N: n, p })) / p) })), yMin: 0, yMax: 1.1, xTitle: 'Threads p', yTitle: 'Efficiency', tipTitle: x => x + ' threads' }),
+        { head: ['N'].concat(PS.map(p => `p = ${p}`)), rows: NS.map(n => [n].concat(PS.map(p => fmt(sp(one({ e: 'scaling', mode, sch, N: n, p })) / p)))) }, series);
+    };
+    draw('spmd');
+  }
+  if (tab === 'mpi') {
+    const series = NS.map((n, i) => ({ name: nLabel(n), color: SER[i], values: PS.map(p => sp(one({ e: 'mpi', N: n, p }))) }));
+    const g = h('div', { class: 'grid2' }, body);
+    card(g, 'MPI speedup against the number of processes', 'All processes run on the same laptop, so they share the cores and the memory with each other.',
+      c => lineChart(c, { xs: PS.map(String), series, refs: [{ name: 'ideal', values: PS.slice() }], xTitle: 'Processes P', yTitle: 'Speedup', tipTitle: x => x + ' processes' }),
+      { head: ['N', 'Ts (s)'].concat(PS.map(p => `P = ${p}: Tp (S)`)), rows: NS.map(n => [n, fmt(TS[n], 4)].concat(PS.map(p => { const r = one({ e: 'mpi', N: n, p }); return `${fmtT(r.t)} (${fmt(sp(r))})`; }))) }, series);
+    const cmp = NS.map(n => { const o = one({ e: 'scaling', mode: 'spmd', sch: 'block', N: n, p: 8 }), m = one({ e: 'mpi', N: n, p: 8 }); return { n, o, m, extra: (m.t - o.t) / m.it * 1e6 }; });
+    card(g, 'Extra MPI time per iteration with 8 workers (vs OpenMP SPMD)', 'The cost of MPI_Allgatherv and MPI_Allreduce: a few to a few tens of µs per iteration.',
+      c => columnChart(c, { cats: NS.map(String), series: [{ name: 'Extra time per iteration', color: '--s2', values: cmp.map(x => x.extra), notes: cmp.map(x => `MPI ${fmt(x.m.t / x.o.t)}× the OpenMP time`) }], xTitle: 'Matrix size N', yTitle: 'µs per iteration', valueFmt: v => fmt(v, 1) + ' µs', labels: true, labelFmt: v => fmt(v, 1) }),
+      { head: ['N', 'OpenMP SPMD Tp (s)', 'MPI Tp (s)', 'MPI / OpenMP', 'Extra per iteration (µs)'], rows: cmp.map(x => [x.n, fmt(x.o.t, 4), fmt(x.m.t, 4), fmt(x.m.t / x.o.t), fmt(x.extra, 1)]) });
+  }
+  if (tab === 'cuda') {
+    const g = h('div', { class: 'grid2' }, body);
+    const ks = [['row', 'Row kernel (global memory)', '--s1'], ['tiled', 'Tiled kernel (shared memory)', '--s2']];
+    const series = ks.map(([m, name, color]) => ({ name, color, values: NS.map(n => sp(one({ e: 'cuda', mode: m, N: n }))) }));
+    card(g, 'CUDA speedup against matrix size (256 threads per block)', 'Slower than one CPU core at N = 256 (fixed cost per iteration), fastest of all from N = 2048.',
+      c => lineChart(c, { xs: NS.map(String), series, xTitle: 'Matrix size N', yTitle: 'Speedup', tipTitle: x => 'N = ' + x }),
+      { head: ['N', 'Blocks', 'Row Tp (s)', 'Row S', 'Tiled Tp (s)', 'Tiled S', 'Set-up: allocate + copy A, b (s)'],
+        rows: NS.map(n => { const r = one({ e: 'cuda', mode: 'row', N: n }), t = one({ e: 'cuda', mode: 'tiled', N: n }); return [n, n / 256, fmt(r.t, 4), fmt(sp(r)), fmt(t.t, 4), fmt(sp(t)), fmt(r.tr, 4)]; }) }, series);
+    const BS = [64, 128, 256, 512, 1024];
+    const bsRow = (m, b) => b === 256 ? one({ e: 'cuda', mode: m, N: 4096 }) : one({ e: 'cudablock', mode: m, N: 4096, sch: 'bs' + b });
+    const s2 = ks.map(([m, name, color]) => ({ name, color, values: BS.map(b => bsRow(m, b).t) }));
+    card(g, 'Block size at N = 4096', 'One thread per row: 4096 threads in total, so the block size decides how many of the 24 SMs get work.',
+      c => lineChart(c, { xs: BS.map(String), series: s2, yMin: 0, xTitle: 'Threads per block', yTitle: 'Time Tp (s)', valueFmt: fmtT, tipTitle: x => `${x} threads per block (${4096 / x} blocks)` }),
+      { head: ['Threads per block', 'Blocks', 'SMs with work', 'Row Tp (s)', 'Row S', 'Tiled Tp (s)', 'Tiled S'],
+        rows: BS.map(b => { const r = bsRow('row', b), t = bsRow('tiled', b); return [b, 4096 / b, Math.min(24, 4096 / b), fmt(r.t, 3), fmt(sp(r)), fmt(t.t, 3), fmt(sp(t))]; }) }, s2);
+  }
+  if (tab === 'cmp') {
+    const best = NS.map(n => ({ n, o: bestOf(OMP_ROWS.filter(r => r.N === n)), m: bestOf(MPI_ROWS.filter(r => r.N === n)), c: bestOf(CUDA_ROWS.filter(r => r.N === n)) }));
+    const series = [
+      { name: 'OpenMP', color: '--s1', values: best.map(b => b.o.s), notes: best.map(b => cfgName(b.o.r)) },
+      { name: 'MPI', color: '--s2', values: best.map(b => b.m.s), notes: best.map(b => cfgName(b.m.r)) },
+      { name: 'CUDA', color: '--s3', values: best.map(b => b.c.s), notes: best.map(b => cfgName(b.c.r)) }];
+    card(body, 'Best speedup of each technology', 'OpenMP wins while the matrix fits in the CPU caches (N ≤ 1024); CUDA wins when the matrix must be read from memory in every iteration (N ≥ 2048). Grey line: speedup 1.',
+      c => columnChart(c, { cats: NS.map(nLabel), series, ref: 1, yTitle: 'Best speedup over Ts', valueFmt: v => fmt(v) + '×', labels: true, labelFmt: v => fmt(v, 1), height: 300 }),
+      { head: ['N', 'Ts (s)', 'OpenMP (configuration)', 'MPI (configuration)', 'CUDA (configuration)', 'Fastest'],
+        rows: best.map(b => { const f = [['OpenMP', b.o.s], ['MPI', b.m.s], ['CUDA', b.c.s]].sort((a, c) => c[1] - a[1])[0][0];
+          return [b.n, fmt(TS[b.n], 4), `${fmt(b.o.s)} (${cfgName(b.o.r)})`, `${fmt(b.m.s)} (${cfgName(b.m.r)})`, `${fmt(b.c.s)} (${cfgName(b.c.r)})`, f]; }) }, series, true);
+    const bw = NS.map(n => { const f = r => 8 * n * n * r.it / r.t / 1e9; const o = one({ e: 'scaling', mode: 'spmd', sch: 'block', N: n, p: 8 }), c = one({ e: 'cuda', mode: 'row', N: n }), s = one({ e: 'seq', N: n }); return { n, s: f(s), o: f(o), c: f(c) }; });
+    const s2 = [{ name: 'Sequential (1 core)', color: '--s4', values: bw.map(x => x.s) }, { name: 'OpenMP SPMD, 8 threads', color: '--s1', values: bw.map(x => x.o) }, { name: 'CUDA row kernel', color: '--s3', values: bw.map(x => x.c) }];
+    card(body, 'Effective memory bandwidth: matrix bytes read per second', '8N² × iterations / time. The CPU reaches about 40 GB/s from main memory; the GPU about 130 GB/s. Above 77 GB/s the CPU must be reading from its caches.',
+      c => lineChart(c, { xs: NS.map(String), series: s2, yMin: 0, xTitle: 'Matrix size N', yTitle: 'GB/s', valueFmt: v => fmt(v, 1) + ' GB/s', tipTitle: x => 'N = ' + x }),
+      { head: ['N', 'Sequential', 'OpenMP SPMD, 8 threads', 'CUDA row kernel'], rows: bw.map(x => [x.n, fmt(x.s, 1), fmt(x.o, 1), fmt(x.c, 1)]) }, s2);
+  }
+  if (tab === 'extra') {
+    const g = h('div', { class: 'grid2' }, body);
+    const SCH = [['static', 'static'], ['dynamic;1', 'dynamic, 1'], ['dynamic;16', 'dynamic, 16'], ['dynamic;64', 'dynamic, 64']];
+    const ss = [8, 16].map((p, i) => ({ name: `${p} threads`, color: SER[i], values: SCH.map(([s]) => one({ e: 'schedule', sch: s, N: 4096, p }).t) }));
+    card(g, 'Loop schedules at N = 4096', 'With 16 threads (two per core) the threads run at unequal speed, and dynamic is 5% faster than static.',
+      c => columnChart(c, { cats: SCH.map(x => x[1]), series: ss, yTitle: 'Time Tp (s)', valueFmt: fmtT }),
+      { head: ['Schedule', 'Tp, 8 threads (s)', 'S, 8 threads', 'Tp, 16 threads (s)', 'S, 16 threads'],
+        rows: SCH.map(([s, l]) => { const a = one({ e: 'schedule', sch: s, N: 4096, p: 8 }), b = one({ e: 'schedule', sch: s, N: 4096, p: 16 }); return [l, fmt(a.t, 3), fmt(sp(a)), fmt(b.t, 3), fmt(sp(b))]; }) }, ss, true);
+    const SY = [['loop-critical', 'critical every row'], ['loop-local', 'private max + 1 critical'], ['loop', 'reduction(max:diff)']];
+    const ys = [512, 4096].map((n, i) => ({ name: nLabel(n), color: SER[i], values: SY.map(([m]) => one({ e: 'sync', mode: m, N: n, p: 8 }).t / one({ e: 'sync', mode: 'loop', N: n, p: 8 }).t) }));
+    card(g, 'Synchronisation: time relative to reduction (8 threads)', 'A critical section for every row is 2.6× slower at N = 512, where a row takes less time than one hand-over of the lock. Grey line: same time as reduction.',
+      c => columnChart(c, { cats: SY.map(x => x[1]), series: ys, ref: 1, yTitle: 'Time / time with reduction', valueFmt: v => fmt(v) + '×' }),
+      { head: ['Method', 'N = 512: Tp (s)', 'relative', 'N = 4096: Tp (s)', 'relative'],
+        rows: SY.map(([m, l]) => { const a = one({ e: 'sync', mode: m, N: 512, p: 8 }), b = one({ e: 'sync', mode: m, N: 4096, p: 8 }), ra = one({ e: 'sync', mode: 'loop', N: 512, p: 8 }), rb = one({ e: 'sync', mode: 'loop', N: 4096, p: 8 }); return [l, fmt(a.t, 4), fmt(a.t / ra.t) + '×', fmt(b.t, 3), fmt(b.t / rb.t) + '×']; }) }, ys, true);
+    const PD = [512, 4096].map(n => ({ n, a: one({ e: 'padding', mode: 'spmd', N: n, p: 16 }), b: one({ e: 'padding', mode: 'spmd-nopad', N: n, p: 16 }) }));
+    const ps = [{ name: 'Padded partial[]', color: '--s1', values: PD.map(x => 1) }, { name: 'Unpadded (false sharing possible)', color: '--s2', values: PD.map(x => x.b.t / x.a.t) }];
+    card(g, 'False sharing: unpadded vs padded partial[] (SPMD, 16 threads)', 'No difference that can be separated from noise: each thread writes its slot only a few times per iteration. See the run-to-run spread in the table.',
+      c => columnChart(c, { cats: PD.map(x => nLabel(x.n)), series: ps, ref: 1, yTitle: 'Time / padded time', valueFmt: v => fmt(v) + '×' }),
+      { head: ['N', 'Padded Tp (s)', 'spread', 'Unpadded Tp (s)', 'spread'], rows: PD.map(x => [x.n, fmt(x.a.t, 4), fmt(x.a.spread, 1) + '%', fmt(x.b.t, 4), fmt(x.b.spread, 1) + '%']) }, ps, true);
+    const LM = NS.map(n => ({ n, l: one({ e: 'scaling', mode: 'loop', sch: 'static', N: n, p: 16 }), s: one({ e: 'scaling', mode: 'spmd', sch: 'block', N: n, p: 16 }) }));
+    const ls = [{ name: 'Loop (parallel for)', color: '--s1', values: LM.map(x => sp(x.l)) }, { name: 'SPMD', color: '--s2', values: LM.map(x => sp(x.s)) }];
+    card(g, 'Loop model vs SPMD model (16 threads)', 'Almost the same: the runtime keeps a thread pool, and both models synchronise twice per iteration.',
+      c => columnChart(c, { cats: NS.map(String), series: ls, yTitle: 'Speedup', xTitle: 'Matrix size N' }),
+      { head: ['N', 'Loop S', 'SPMD S', 'Loop − SPMD per iteration (µs)'], rows: LM.map(x => [x.n, fmt(sp(x.l)), fmt(sp(x.s)), fmt((x.l.t - x.s.t) / x.l.it * 1e6, 1)]) }, ls, true);
+  }
+  if (tab === 'verify') {
+    const c = h('div', { class: 'card' }, body);
+    h('h3', { text: 'Every parallel version against the sequential program (--verify)' }, c);
+    h('div', { class: 'note', text: 'Each version was run once at every N with --verify, which also runs the sequential algorithm on the same matrix. All 25 checks passed (max |x − x_seq| < 10⁻⁸) with the same number of iterations. OpenMP and MPI keep the sequential order of additions and give exactly the same answer; the CUDA kernels skip the diagonal term and use fused multiply-add, so they differ in the last bits.' }, c);
+    const tw = h('div', { class: 'tablewrap' }, c); const tb = h('table', {}, tw);
+    const hr = h('tr', {}, h('thead', {}, tb)); ['N', 'Iterations (sequential)', 'Σx (sequential)', 'OpenMP loop', 'OpenMP SPMD', 'MPI, 8 processes', 'CUDA row', 'CUDA tiled'].forEach(x => h('th', { text: x }, hr));
+    const tbody = h('tbody', {}, tb);
+    NS.map(n => {
+      const s = one({ e: 'seq', N: n });
+      const v = [['omp', 'loop'], ['omp', 'spmd'], ['mpi', 'allgather'], ['cuda', 'row'], ['cuda', 'tiled']].map(([i, m]) => one({ e: 'verify', impl: i, mode: m, N: n }));
+      const tr = h('tr', {}, tbody);
+      [n, s.it.toLocaleString('en-US'), s.cs].concat(v.map(r => (r.it === s.it ? '✓ ' : '✗ ') + (parseFloat(r.md) === 0 ? 'identical' : 'max diff ' + parseFloat(r.md).toExponential(1)))).forEach(x => h('td', { text: String(x) }, tr));
+    });
+  }
+}
+
+/* ---------------- theme + resize ---------------- */
+function applyThemeLabel() { const dark = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim() === '#191919'; $('theme').textContent = dark ? 'Light' : 'Dark'; }
+$('theme').addEventListener('click', () => {
+  const dark = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim() === '#191919';
+  document.documentElement.setAttribute('data-theme', dark ? 'light' : 'dark'); applyThemeLabel(); redrawAll();
+});
+function redrawAll() { RENDER.forEach(r => r()); drawConv(); render(); }
+let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(redrawAll, 120); });
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { applyThemeLabel(); redrawAll(); });
+
+/* deep links: #tab=omp&method=mpi&w=4&finish=1&theme=light */
+const HP = new URLSearchParams(location.hash.slice(1));
+if (HP.get('theme')) document.documentElement.setAttribute('data-theme', HP.get('theme'));
+if (HP.get('tab') && TABS.some(t => t[0] === HP.get('tab'))) tab = HP.get('tab');
+if (HP.get('method') && METHODS[HP.get('method')]) { S.method = HP.get('method'); S.W = METHODS[S.method].workers[Math.min(1, METHODS[S.method].workers.length - 1)]; }
+if (HP.get('w') && METHODS[S.method].workers.includes(+HP.get('w'))) S.W = +HP.get('w');
+if (HP.get('slow')) { S.slow = true; $('slow').checked = true; }
+buildControls(); resetSim(); renderTab(); applyThemeLabel();
+if (HP.get('ticks')) { S.playing = false; for (let i = 0; i < +HP.get('ticks'); i++) tick(); render(); }
+if (HP.get('finish')) finishSim();
+requestAnimationFrame(t => { lastT = t; requestAnimationFrame(loop); });
+if (reduceMotion) { $('play').textContent = 'Play'; $('play').classList.remove('on'); }
+</script>
+</body>
+</html>
