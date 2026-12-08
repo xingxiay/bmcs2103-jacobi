@@ -109,6 +109,20 @@ code, .mono { font-family: var(--mono); font-size: 13px; }
 .ok { color: var(--good); font-weight: 600; }
 .memtitle { font-size: 13px; color: var(--ink2); margin: 6px 0 4px; }
 footer { color: var(--ink2); font-size: 13px; margin-top: 40px; border-top: 1px solid var(--grid); padding-top: 14px; }
+.sms { display: grid; grid-template-columns: repeat(12, 1fr); gap: 3px; }
+.sm { font-size: 10.5px; text-align: center; padding: 3px 0; border-radius: 4px; background: var(--track); color: var(--ink2); white-space: nowrap; overflow: hidden; }
+.timing { font-size: 13px; margin: 8px 0 4px; }
+.timing p { margin: 2px 0; }
+.timing .warn { color: var(--s4); }
+.cb { display: grid; grid-template-columns: 220px 1fr 92px; gap: 8px; align-items: center; font-size: 13px; margin: 3px 0; color: var(--ink2); }
+.cb.cur { color: var(--ink); font-weight: 600; }
+.cb b { font-variant-numeric: tabular-nums; text-align: right; font-weight: 500; color: var(--ink); }
+.cbar { display: flex; gap: 2px; height: 12px; }
+.cbar div { height: 100%; border-radius: 0 4px 4px 0; }
+.cbar div:first-child { border-radius: 4px 0 0 4px; }
+.cbar div:first-child:last-child { border-radius: 4px; }
+.simnote { font-size: 12.5px; color: var(--ink2); margin: 10px 0 0; max-width: 1000px; }
+@media (max-width: 640px) { .cb { grid-template-columns: 1fr 70px; } .cb .cbar { grid-column: 1 / -1; grid-row: 2; } .sms { grid-template-columns: repeat(6, 1fr); } }
 .chk { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink2); }
 </style>
 </head>
@@ -127,7 +141,7 @@ footer { color: var(--ink2); font-size: 13px; margin-top: 40px; border-top: 1px 
 <section class="kpis" id="kpis" aria-label="Key results"></section>
 
 <h2>1. How each version divides the work</h2>
-<p class="lead">This part runs a real Jacobi solve in your browser on a small system (N = 64) built with the same matrix generator as the C programs, and animates how the rows are shared and how the workers synchronise in every iteration. The animation shows the order of events only; it is not to scale. All measured times are in section 2.</p>
+<p class="lead">This part runs a real Jacobi solve in your browser on a small system (N = 64) built with the same matrix generator as the C programs, and animates how the rows are shared and how the workers synchronise in every iteration. The length of each iteration comes from our measured runs at the N you choose below; each of the 64 bars then stands for N / 64 rows.</p>
 
 <div class="card">
   <div class="row">
@@ -137,7 +151,11 @@ footer { color: var(--ink2); font-size: 13px; margin-top: 40px; border-top: 1px 
   <div class="row">
     <span class="lbl" id="wLbl">Threads</span>
     <div class="seg" id="workerSeg" role="group" aria-label="Number of workers"></div>
-    <label class="chk" id="slowWrap"><input type="checkbox" id="slow"> one worker slowed down (e.g. SMT sibling or the OS)</label>
+    <label class="chk" id="slowWrap"><input type="checkbox" id="slow"> what-if: one worker slowed down (not measured)</label>
+  </div>
+  <div class="row">
+    <span class="lbl">Timing from the runs at</span>
+    <div class="seg" id="nSeg" role="group" aria-label="Problem size used for the timing"></div>
   </div>
   <div class="row">
     <button id="play" class="on">Pause</button>
@@ -156,6 +174,7 @@ footer { color: var(--ink2); font-size: 13px; margin-top: 40px; border-top: 1px 
     <div>
       <div class="phase" aria-live="polite"><div class="pt" id="phaseT"></div><div class="pc" id="phaseC"></div></div>
       <div class="workers" id="workers"></div>
+      <div class="timing" id="simTime" aria-live="polite"></div>
       <div class="stats" id="simStats"></div>
       <div class="memtitle" id="memTitle"></div>
       <svg id="memSvg" viewBox="0 0 760 120" role="img" aria-label="Where the vector x is stored"></svg>
@@ -163,6 +182,8 @@ footer { color: var(--ink2); font-size: 13px; margin-top: 40px; border-top: 1px 
       <div class="chart" id="convChart"></div>
     </div>
   </div>
+  <div id="simCmp" style="margin-top:12px"></div>
+  <p class="simnote">What is real and what is estimated: the iterations, largest changes and Σx are computed live in your browser. The time per iteration is the measured median at the chosen N on the test laptop, and the animation is scaled so that one sequential iteration always lasts the same. The split between computing and synchronising is estimated by fitting T = overhead + c·N² through the N = 256 and N = 512 runs of the same version; for MPI it is SPMD’s overhead plus MPI’s measured extra time over SPMD. The 24 SMs and the number of blocks are those of the real GPU at the chosen N. At a real N = 64 most of every iteration would be synchronisation, so the parallel versions would gain little over sequential, or lose.</p>
 </div>
 
 <h2>2. Measured results</h2>
@@ -438,86 +459,144 @@ function jacobiIter(xo, xn) { // same operation order as jacobi_seq.c
 }
 
 const METHODS = {
-  seq: { name: 'Sequential', wl: 'Workers', wn: 'Core', workers: [1] },
-  loop: { name: 'OpenMP loop (static)', wl: 'Threads', wn: 'Thread', workers: [2, 4, 8] },
-  dyn: { name: 'OpenMP loop (dynamic, 4)', wl: 'Threads', wn: 'Thread', workers: [2, 4, 8] },
-  spmd: { name: 'OpenMP SPMD', wl: 'Threads', wn: 'Thread', workers: [2, 4, 8] },
-  mpi: { name: 'MPI', wl: 'Processes', wn: 'Rank', workers: [2, 4, 8] },
-  cuda: { name: 'CUDA (row kernel)', wl: 'Threads per block', wn: 'Block', workers: [8, 16, 32] },
+  seq: { name: 'Sequential', wl: 'Workers', wn: 'Core' },
+  loop: { name: 'OpenMP loop (static)', wl: 'Threads', wn: 'Thread' },
+  dyn: { name: 'OpenMP loop (dynamic, 64)', wl: 'Threads', wn: 'Thread' },
+  spmd: { name: 'OpenMP SPMD', wl: 'Threads', wn: 'Thread' },
+  mpi: { name: 'MPI', wl: 'Processes', wn: 'Rank' },
+  cuda: { name: 'CUDA (row kernel)', wl: 'Threads per block', wn: 'Block' },
 };
-const S = { method: 'spmd', W: 4, slow: false, speed: 2, playing: true };
+/* which worker counts / block sizes were measured at which N */
+const SIM_NS = [256, 512, 1024, 2048, 4096];
+function workersFor(m, n) {
+  if (m === 'seq') return [1];
+  if (m === 'dyn') return n === 4096 ? [8, 16] : [];
+  if (m === 'cuda') return n === 4096 ? [64, 128, 256, 512, 1024] : [256];
+  return [2, 4, 8, 16];
+}
+const nsFor = m => m === 'dyn' ? [4096] : SIM_NS;
+const SMS = 24;                       // RTX 4060 Laptop GPU
+/* measured median time per iteration (microseconds) */
+const usIter = r => r ? r.t / r.it * 1e6 : null;
+function runOf(m, w, n) {
+  if (m === 'seq') return one({ e: 'seq', N: n });
+  if (m === 'loop' || m === 'spmd') return one({ e: 'scaling', mode: m, N: n, p: w });
+  if (m === 'mpi') return one({ e: 'mpi', N: n, p: w });
+  if (m === 'dyn') return one({ e: 'schedule', sch: 'dynamic;64', N: n, p: w });
+  if (m === 'cuda') return w === 256 ? one({ e: 'cuda', mode: 'row', N: n, sch: 'bs256' }) : one({ e: 'cudablock', mode: 'row', N: n, sch: 'bs' + w });
+}
+/* fixed cost per iteration, from T = overhead + c*N^2 through the N = 256 and N = 512 runs */
+function fitOverhead(f) {
+  const a = usIter(one({ ...f, N: 256 })), b = usIter(one({ ...f, N: 512 }));
+  return Math.max(0, a - (b - a) / 3);
+}
+function timing(m, w, n) {
+  const r = runOf(m, w, n); if (!r) return null;
+  const T = usIter(r);
+  let sync;
+  if (m === 'seq') sync = 0;
+  else if (m === 'loop' || m === 'spmd') sync = fitOverhead({ e: 'scaling', mode: m, p: w });
+  else if (m === 'dyn') sync = fitOverhead({ e: 'scaling', mode: 'loop', p: w });
+  else if (m === 'mpi') sync = fitOverhead({ e: 'scaling', mode: 'spmd', p: w }) + Math.max(0, T - usIter(one({ e: 'scaling', mode: 'spmd', N: n, p: w })));
+  else sync = fitOverhead({ e: 'cuda', mode: 'row', sch: 'bs256' });
+  sync = Math.min(sync, T * 0.995);
+  return { T, sync, compute: T - sync, seq: usIter(one({ e: 'seq', N: n })), r };
+}
+const SEQ_TICKS = 128;                // one sequential iteration always lasts 128 ticks
+const S = { method: 'spmd', W: 8, N: 4096, slow: false, speed: 2, playing: true };
 let sim;
 function resetSim() {
-  const nW = S.method === 'seq' ? 1 : S.method === 'cuda' ? SN / S.W : S.W;
+  const tm = timing(S.method, S.W, S.N);
+  const k = SEQ_TICKS / tm.seq;       // ticks per microsecond at this N
+  const nW = S.method === 'cuda' ? S.N / S.W : S.W;
   sim = { iter: 0, phase: 'compute', sub: 0, t: 0, owner: new Int16Array(SN).fill(-1), done: new Uint8Array(SN),
     nW, cur: new Array(nW).fill(-1), prog: new Array(nW).fill(0), assigned: [], next: 0, wait: new Array(nW).fill(0),
-    busyTicks: 0, idleTicks: 0, xo: new Float64Array(SN), xn: new Float64Array(SN), diffs: [], converged: false, gathered: 0, copy: 0 };
+    busyTicks: 0, idleTicks: 0, xo: new Float64Array(SN), xn: new Float64Array(SN), diffs: [], converged: false, gathered: 0, copy: 0,
+    tm, computeTicks: Math.max(1e-3, tm.compute * k), syncTicks: tm.sync * k, lastIterTicks: null, lastEnd: 0, carry: 0 };
   for (let w = 0; w < nW; w++) {
     const first = Math.floor(SN * w / nW), last = Math.floor(SN * (w + 1) / nW);
-    sim.assigned.push({ first, last, rows: [] });
+    sim.assigned.push({ first, last });
   }
   if (S.method === 'dyn') sim.assigned.forEach(a => { a.first = a.last = 0; });
+  // ticks for one bar: a worker's measured compute time spread over its rows
+  sim.rowTicks = S.method === 'cuda' ? sim.computeTicks : sim.computeTicks / (SN / nW);
   startIteration();
-  drawConv(); render();
+  drawConv(); render(); renderTiming();
 }
 function startIteration() {
   sim.owner.fill(-1); sim.done.fill(0); sim.next = 0; sim.phase = 'compute'; sim.sub = 0; sim.gathered = 0; sim.copy = 0;
   sim.cur.fill(-1); sim.prog.fill(0); sim.wait.fill(0);
   sim.queue = sim.assigned.map(a => { const r = []; for (let i = a.first; i < a.last; i++) r.push(i); return r; });
 }
-const speedOf = w => (S.slow && w === 1 && S.method !== 'seq' && S.method !== 'cuda') ? 0.45 : 1;
-const ROW_TICKS = 3; // ticks to compute one row (illustrative)
-function takeChunk(w) { // dynamic schedule: shared counter, chunk of 4 rows
+const slowed = () => S.slow && S.method !== 'seq' && S.method !== 'cuda';
+const speedOf = w => (slowed() && w === 1) ? 0.45 : 1;   // what-if only: never measured
+function takeChunk(w) { // dynamic schedule: shared counter, chunk of 64 real rows = one bar
   if (sim.next >= SN) return false;
-  for (let i = sim.next; i < Math.min(SN, sim.next + 4); i++) sim.queue[w].push(i);
-  sim.next += 4; return true;
+  sim.queue[w].push(sim.next++); return true;
 }
 function tick() {
   if (sim.converged) return;
   sim.t++;
-  if (sim.phase === 'compute') {
-    let active = 0;
-    if (S.method === 'cuda') {
-      // every block runs at the same time; all threads of a block advance their dot products together
-      const SMs = 4; // illustrative: 4 SMs, one block each at a time
-      for (let w = 0; w < sim.nW; w++) {
-        const a = sim.assigned[w]; const slot = Math.floor(w / SMs) ;
-        if (sim.wave == null) sim.wave = 0;
-        if (slot !== sim.wave) { sim.wait[w]++; continue; }
-        sim.prog[w] += 1 / (ROW_TICKS * 3);
-        for (let i = a.first; i < a.last; i++) sim.owner[i] = w;
-        if (sim.prog[w] >= 1) { sim.prog[w] = 1; for (let i = a.first; i < a.last; i++) sim.done[i] = 1; }
-        else active++;
-      }
-      const waveDone = sim.assigned.every((a, w) => Math.floor(w / SMs) !== sim.wave || sim.prog[w] >= 1);
-      if (waveDone) { sim.wave++; if (sim.wave * SMs >= sim.nW) { sim.wave = null; sim.phase = 'sync'; sim.sub = 0; } }
-      return;
-    }
+  let time = 1 + sim.carry; sim.carry = 0;      // ticks available now (leftover of the previous phase included)
+  while (time > 1e-9 && !sim.converged) {
+    if (sim.phase === 'compute') time = computeStep(time);
+    else time = syncStep(time);
+  }
+}
+/* advance the compute phase by `time` ticks; returns the ticks left over if the phase ends */
+function computeStep(time) {
+  if (S.method === 'cuda') {
+    // all blocks are resident at once (at most 64 blocks here, far below what 24 SMs can hold)
+    const need = (1 - sim.prog[0]) * sim.rowTicks, use = Math.min(time, need);
     for (let w = 0; w < sim.nW; w++) {
+      const a = sim.assigned[w];
+      sim.prog[w] = Math.min(1, sim.prog[w] + use / sim.rowTicks);
+      for (let i = a.first; i < a.last; i++) { sim.owner[i] = w; if (sim.prog[w] >= 1 - 1e-12) sim.done[i] = 1; }
+    }
+    if (use >= need - 1e-12) { sim.prog.fill(1); sim.phase = 'sync'; sim.sub = 0; return time - use; }
+    return 0;
+  }
+  let left = Infinity;                           // time left after the slowest worker finishes
+  const rem = new Array(sim.nW).fill(0);
+  for (let w = 0; w < sim.nW; w++) {
+    const rate = speedOf(w) / sim.rowTicks;      // rows per tick
+    let budget = time * rate;
+    while (budget > 1e-12) {
       if (sim.cur[w] < 0) {
         if (!sim.queue[w].length && S.method === 'dyn') takeChunk(w);
-        if (sim.queue[w].length) { sim.cur[w] = sim.queue[w].shift(); sim.prog[w] = 0; sim.owner[sim.cur[w]] = w; }
+        if (!sim.queue[w].length) break;
+        sim.cur[w] = sim.queue[w].shift(); sim.prog[w] = 0; sim.owner[sim.cur[w]] = w;
       }
-      if (sim.cur[w] >= 0) {
-        active++; sim.busyTicks++;
-        sim.prog[w] += speedOf(w) / ROW_TICKS;
-        if (sim.prog[w] >= 1) { sim.done[sim.cur[w]] = 1; sim.cur[w] = -1; }
-      } else { sim.wait[w]++; sim.idleTicks++; }
+      const use = Math.min(budget, 1 - sim.prog[w]);
+      sim.prog[w] += use; budget -= use;
+      if (sim.prog[w] >= 1 - 1e-12) { sim.done[sim.cur[w]] = 1; sim.cur[w] = -1; }
     }
-    if (sim.done.every(v => v)) { sim.phase = 'sync'; sim.sub = 0; }
-    return;
+    rem[w] = budget / rate;                      // ticks this worker had nothing to do
+    left = Math.min(left, rem[w]);
   }
-  // synchronisation phases
-  sim.sub++;
-  const SYNC_LEN = { seq: 4, loop: 6, dyn: 6, spmd: 10, mpi: 16, cuda: 14 }[S.method];
-  if (S.method === 'mpi') sim.gathered = Math.min(1, sim.sub / 10);
-  if (S.method === 'cuda') sim.copy = Math.min(1, Math.max(0, (sim.sub - 3) / 7));
-  if (sim.sub >= SYNC_LEN) {
+  const ended = sim.done.every(v => v);
+  for (let w = 0; w < sim.nW; w++) { const idle = rem[w] - (ended ? left : 0); sim.idleTicks += idle; sim.busyTicks += time - rem[w]; }
+  if (ended) { sim.phase = 'sync'; sim.sub = 0; return left; }
+  return 0;
+}
+/* synchronisation phase: its length is the measured / estimated synchronisation time */
+function syncStep(time) {
+  const use = Math.min(time, sim.syncTicks - sim.sub);
+  sim.sub += use;
+  const f = sim.syncTicks > 0 ? Math.min(1, sim.sub / sim.syncTicks) : 1;
+  if (S.method === 'mpi') sim.gathered = f;
+  if (S.method === 'cuda') sim.copy = f;
+  if (sim.sub >= sim.syncTicks - 1e-12) {
     const d = jacobiIter(sim.xo, sim.xn); [sim.xo, sim.xn] = [sim.xn, sim.xo];
-    sim.iter++; sim.diffs.push(d); drawConv();
+    sim.iter++; sim.diffs.push(d);
+    const end = sim.t - (time - use);                 // moment this iteration ended, in ticks
+    sim.lastIterTicks = end - sim.lastEnd; sim.lastEnd = end;
+    drawConv();
     if (d < 1e-6 || sim.iter >= 10000) { sim.converged = true; sim.phase = 'done'; }
     else startIteration();
+    return time - use;
   }
+  return 0;
 }
 function finishSim() {
   while (!sim.converged) {
@@ -527,7 +606,7 @@ function finishSim() {
   }
   sim.phase = 'done'; sim.done.fill(1);
   for (let i = 0; i < SN; i++) if (sim.owner[i] < 0) {
-    if (S.method === 'dyn') sim.owner[i] = Math.floor(i / 4) % sim.nW;
+    if (S.method === 'dyn') sim.owner[i] = i % sim.nW;
     else sim.owner[i] = sim.assigned.findIndex(a => i >= a.first && i < a.last);
   }
   drawConv(); render();
@@ -538,13 +617,13 @@ const PHASES = {
     sync: ['Swap the two vectors and test convergence', 'swap(x_old, x_new);  if (diff < tol) break;'] },
   loop: { compute: ['Fork: the rows are split into equal blocks (schedule(static))', '#pragma omp parallel for schedule(static) reduction(max:diff)'],
     sync: ['Implicit barrier at the end of the loop; the private copies of diff are combined', 'join → diff = max(private diffs) → swap → test'] },
-  dyn: { compute: ['Fork: each thread takes the next chunk of 4 rows when it is free (schedule(dynamic, 4))', '#pragma omp parallel for schedule(dynamic, 4) reduction(max:diff)'],
+  dyn: { compute: ['Fork: each thread takes the next chunk of 64 rows (one bar here) when it is free (schedule(dynamic, 64))', '#pragma omp parallel for schedule(dynamic, 64) reduction(max:diff)'],
     sync: ['Implicit barrier at the end of the loop; the private copies of diff are combined', 'join → diff = max(private diffs) → swap → test'] },
   spmd: { compute: ['One parallel region for the whole solve; each thread updates its own block of rows', 'first = n*id/nt;  last = n*(id+1)/nt;  partial[id*stride] = max change'],
     sync: ['#pragma omp barrier, then one thread (single) combines partial[], swaps and tests', '#pragma omp barrier\n#pragma omp single { diff = max(partial[]); swap; stop = diff < tol; }'] },
   mpi: { compute: ['Each process updates its own rows in its own memory', 'for (li = 0; li < local_n; li++) update row first + li;'],
     sync: ['MPI_Allgatherv copies every block of x_new to every process, then MPI_Allreduce(MPI_MAX)', 'MPI_Allgatherv(MPI_IN_PLACE, …, x_new, row_counts, row_displs, …);\nMPI_Allreduce(&local_diff, &diff, 1, MPI_DOUBLE, MPI_MAX, …);'] },
-  cuda: { compute: ['One kernel launch: one GPU thread per row, blocks run on the SMs', 'i = blockIdx.x * blockDim.x + threadIdx.x;  x_new[i] = …;  change[i] = |x_new[i] − x_old[i]|;'],
+  cuda: { compute: ['One kernel launch: one GPU thread per row; the blocks are spread over the 24 SMs', 'i = blockIdx.x * blockDim.x + threadIdx.x;  x_new[i] = …;  change[i] = |x_new[i] − x_old[i]|;'],
     sync: ['Kernel ends; change[] (N values) is copied to the CPU, which finds the maximum', 'cudaMemcpy(change, d_change, n*sizeof(double), cudaMemcpyDeviceToHost);\ndiff = max(change[]);  swap(d_xo, d_xn);'] },
 };
 function render() {
@@ -574,6 +653,7 @@ function render() {
   });
   // workers
   const wb = $('workers'); wb.replaceChildren();
+  if (S.method === 'cuda') { drawSMs(wb); } else {
   const shown = Math.min(sim.nW, 8);
   for (let w = 0; w < shown; w++) {
     const r = h('div', { class: 'wk' }, wb);
@@ -592,12 +672,14 @@ function render() {
     else st = sim.cur[w] >= 0 ? `row ${sim.cur[w]}` : (sim.queue[w].length ? 'next row' : 'waiting at the barrier');
     h('span', { class: 'st', text: (S.method === 'dyn' && sim.phase === 'compute' ? `${doneRows} rows · ` : '') + st }, r);
   }
-  if (sim.nW > 8) h('div', { class: 'st', text: `… ${sim.nW - 8} more blocks`, style: 'font-size:12px;color:var(--ink2)' }, wb);
+  if (sim.nW > 8) h('div', { class: 'st', text: `… and ${sim.nW - 8} more ${M.wl.toLowerCase()}`, style: 'font-size:12px;color:var(--ink2)' }, wb);
+  }
   // stats
   const stb = $('simStats'); stb.replaceChildren();
   const stat = (l, v) => { const s = h('span', {}, stb); s.appendChild(document.createTextNode(l + ' ')); h('b', { text: v }, s); };
   stat('Iterations', String(sim.iter));
   stat('Largest change', sim.diffs.length ? sim.diffs[sim.diffs.length - 1].toExponential(2) : '–');
+  if (sim.lastIterTicks) stat('Last iteration', (sim.lastIterTicks / SEQ_TICKS * sim.tm.seq).toFixed(1) + ' µs' + (slowed() ? ' (what-if)' : ''));
   if (S.method !== 'seq' && S.method !== 'cuda') stat('Worker time spent waiting', (sim.busyTicks + sim.idleTicks ? Math.round(sim.idleTicks / (sim.busyTicks + sim.idleTicks) * 100) : 0) + '%');
   if (sim.converged) {
     const sum = sim.xo.reduce((a, v) => a + v, 0);
@@ -606,6 +688,54 @@ function render() {
     s.textContent = Math.abs(sum - 46.4067688146) < 5e-11 && sim.iter === 115 ? '✓ same as jacobi_seq.exe 64 (115 iterations, Σx = 46.4067688146)' : 'jacobi_seq.exe 64: 115 iterations, Σx = 46.4067688146';
   }
   drawMem();
+}
+function drawSMs(wb) {
+  const blocks = sim.nW, busy = Math.min(blocks, SMS);
+  const g = h('div', { class: 'sms' }, wb);
+  for (let s = 0; s < SMS; s++) {
+    const c = h('div', { class: 'sm' }, g);
+    const mine = []; for (let b = s; b < blocks; b += SMS) mine.push(b);
+    if (mine.length && sim.phase === 'compute') { c.style.background = `var(${SER[mine[0] % 8]})`; c.style.opacity = 0.45 + 0.55 * sim.prog[mine[0]]; c.style.color = '#fff'; }
+    else if (mine.length && sim.phase !== 'compute') { c.style.background = `var(${SER[mine[0] % 8]})`; c.style.color = '#fff'; }
+    c.textContent = mine.length ? (mine.length > 1 ? `${mine.length} blk` : `B${mine[0]}`) : 'idle';
+    c.title = `SM ${s}: ` + (mine.length ? `block${mine.length > 1 ? 's' : ''} ${mine.join(', ')}` : 'no block (idle)');
+  }
+  const st = sim.phase === 'done' ? 'finished' : sim.phase === 'compute' ? `kernel running: ${blocks} block${blocks > 1 ? 's' : ''} of ${S.W} threads on ${busy} of ${SMS} SMs` + (busy < SMS ? ` — ${SMS - busy} SMs have no work` : '') : 'kernel finished; change[] is copied to the CPU';
+  h('div', { class: 'st', text: st, style: 'font-size:12px;color:var(--ink2);margin-top:4px' }, wb);
+}
+/* measured time per iteration at the chosen N: readout + one bar per version */
+function renderTiming() {
+  const tm = sim.tm, box = $('simTime'); box.replaceChildren();
+  const M = METHODS[S.method];
+  const who = S.method === 'seq' ? '1 core' : S.method === 'cuda' ? `${S.W} threads per block` : `${S.W} ${M.wl.toLowerCase()}`;
+  const p1 = h('p', {}, box);
+  p1.innerHTML = `Measured at <b>N = ${S.N}</b> (${M.name}, ${who}, median of ${tm.r.reps} runs): <b>${fmt(tm.T, 1)} µs per iteration</b>` +
+    (S.method === 'seq' ? '.' : ` — sequential ${fmt(tm.seq, 1)} µs, so ` + (tm.seq >= tm.T ? `<b>${fmt(tm.seq / tm.T, 2)}× faster</b> (speedup S = ${fmt(tm.seq / tm.T, 2)}).` : `<b>${fmt(tm.T / tm.seq, 2)}× slower</b> than sequential (S = ${fmt(tm.seq / tm.T, 2)}).`));
+  if (S.method !== 'seq') {
+    const what = S.method === 'cuda' ? 'kernel launch, copying change[] to the CPU and the CPU maximum' : S.method === 'mpi' ? 'barrier cost plus MPI’s measured extra time over OpenMP SPMD (Allgatherv / Allreduce)' : 'fork/join or barrier and combining diff';
+    h('p', { text: `Of this, about ${fmt(tm.sync, 1)} µs (${tm.sync / tm.T < 0.01 ? '<1' : fmt(tm.sync / tm.T * 100, 0)}%) is ${what} (estimated); the animation's synchronisation phase has that length.` }, box);
+  }
+  if (slowed()) h('p', { class: 'warn', text: 'What-if: no run had a slowed worker, so iterations with it are longer than any measurement.' }, box);
+  // comparison bars, same N and same worker count
+  const cmp = $('simCmp'); cmp.replaceChildren();
+  const cpuW = S.method === 'cuda' || S.method === 'seq' ? 8 : S.W, bs = S.method === 'cuda' ? S.W : 256;
+  const rows = [['seq', 1, 'Sequential'], ['loop', cpuW, `OpenMP loop, ${cpuW} threads`], ['dyn', cpuW, `OpenMP dynamic 64, ${cpuW} threads`], ['spmd', cpuW, `OpenMP SPMD, ${cpuW} threads`], ['mpi', cpuW, `MPI, ${cpuW} processes`], ['cuda', bs, `CUDA, ${bs} threads per block`]]
+    .map(([m, w, label]) => ({ m, label, tm: timing(m, w, S.N) }));
+  const max = Math.max(...rows.filter(r => r.tm).map(r => r.tm.T));
+  h('div', { class: 'memtitle', text: `Measured time per iteration at N = ${S.N} (shorter is faster; orange = estimated synchronisation)` }, cmp);
+  rows.forEach(r => {
+    const d = h('div', { class: 'cb' + (r.m === S.method ? ' cur' : '') }, cmp);
+    h('span', { text: r.label }, d);
+    const bar = h('div', { class: 'cbar' }, d);
+    if (r.tm) {
+      const a = h('div', {}, bar); a.style.width = (r.tm.compute / max * 100) + '%'; a.style.background = 'var(--s1)';
+      const b = h('div', {}, bar); b.style.width = (r.tm.sync / max * 100) + '%'; b.style.background = 'var(--s2)';
+      bar.title = `${r.label}: ${fmt(r.tm.T, 1)} µs per iteration (≈ ${fmt(r.tm.sync, 1)} µs synchronisation)`;
+    }
+    h('b', { text: r.tm ? fmt(r.tm.T, 1) + ' µs' : 'not measured' }, d);
+  });
+  const lg = h('div', { class: 'legend' }, cmp);
+  [['--s1', 'computing'], ['--s2', 'synchronisation (estimated)']].forEach(([c, n]) => { const s = h('span', {}, lg); const k = h('span', { class: 'key-rect' }, s); k.style.background = `var(${c})`; s.appendChild(document.createTextNode(n)); });
 }
 function drawMem() {
   const svg = $('memSvg'); svg.replaceChildren();
@@ -627,7 +757,7 @@ function drawMem() {
         return (sim.phase !== 'compute' && sim.gathered >= 0.999) || sim.phase === 'done' ? css(SER[o % 8]) : css('--track');
       });
     }
-    svg.setAttribute('viewBox', `0 0 760 ${P > 4 ? 116 : 68}`);
+    svg.setAttribute('viewBox', `0 0 760 ${20 + Math.ceil(P / 4) * 48}`);
   } else if (S.method === 'cuda') {
     $('memTitle').textContent = 'GPU memory holds A, x_old, x_new and change[]; only change[] goes to the CPU each iteration';
     vec(0, 20, 360, 'GPU: x_new', ownerCol);
@@ -678,16 +808,22 @@ function seg(container, items, active, onPick) {
     b.addEventListener('click', () => onPick(key));
   });
 }
+function fixChoice() {
+  if (!nsFor(S.method).includes(S.N)) S.N = nsFor(S.method)[0];
+  const ws = workersFor(S.method, S.N);
+  if (!ws.includes(S.W)) S.W = ws.includes(8) ? 8 : ws.includes(256) ? 256 : ws[0];
+}
 function buildControls() {
   seg($('methodSeg'), Object.entries(METHODS).map(([k, v]) => [k, v.name]), S.method, k => {
-    S.method = k; const ws = METHODS[k].workers; if (!ws.includes(S.W)) S.W = ws[Math.min(1, ws.length - 1)];
-    buildControls(); resetSim();
+    S.method = k; fixChoice(); buildControls(); resetSim();
   });
   const M = METHODS[S.method];
   $('wLbl').textContent = M.wl;
-  seg($('workerSeg'), M.workers.map(w => [w, S.method === 'cuda' ? `${w} (${SN / w} blocks)` : String(w)]), S.W, w => { S.W = w; buildControls(); resetSim(); });
+  seg($('workerSeg'), workersFor(S.method, S.N).map(w => [w, S.method === 'cuda' ? `${w} (${S.N / w} block${S.N / w > 1 ? 's' : ''})` : String(w)]), S.W, w => { S.W = w; buildControls(); resetSim(); });
+  seg($('nSeg'), SIM_NS.map(n => [n, 'N = ' + n]), S.N, n => { S.N = n; fixChoice(); buildControls(); resetSim(); });
+  [...$('nSeg').children].forEach((b, i) => { if (!nsFor(S.method).includes(SIM_NS[i])) { b.disabled = true; b.title = 'Measured only at N = 4096'; b.style.opacity = 0.45; b.style.cursor = 'not-allowed'; } });
   $('slowWrap').style.display = (S.method === 'seq' || S.method === 'cuda') ? 'none' : '';
-  seg($('speedSeg'), [[1, '1×'], [2, '2×'], [4, '4×'], [10, '10×']], S.speed, s => { S.speed = s; buildControls(); });
+  seg($('speedSeg'), [[1, '1×'], [2, '2×'], [4, '4×'], [10, '10×'], [40, '40×']], S.speed, s => { S.speed = s; buildControls(); });
 }
 $('slow').addEventListener('change', e => { S.slow = e.target.checked; resetSim(); });
 $('play').addEventListener('click', () => { S.playing = !S.playing; $('play').textContent = S.playing ? 'Pause' : 'Play'; $('play').classList.toggle('on', S.playing); });
@@ -834,12 +970,14 @@ function redrawAll() { RENDER.forEach(r => r()); drawConv(); render(); }
 let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(redrawAll, 120); });
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { applyThemeLabel(); redrawAll(); });
 
-/* deep links: #tab=omp&method=mpi&w=4&finish=1&theme=light */
+/* deep links: #tab=omp&method=mpi&w=4&n=1024&finish=1&theme=light */
 const HP = new URLSearchParams(location.hash.slice(1));
 if (HP.get('theme')) document.documentElement.setAttribute('data-theme', HP.get('theme'));
 if (HP.get('tab') && TABS.some(t => t[0] === HP.get('tab'))) tab = HP.get('tab');
-if (HP.get('method') && METHODS[HP.get('method')]) { S.method = HP.get('method'); S.W = METHODS[S.method].workers[Math.min(1, METHODS[S.method].workers.length - 1)]; }
-if (HP.get('w') && METHODS[S.method].workers.includes(+HP.get('w'))) S.W = +HP.get('w');
+if (HP.get('method') && METHODS[HP.get('method')]) S.method = HP.get('method');
+if (HP.get('n') && SIM_NS.includes(+HP.get('n'))) S.N = +HP.get('n');
+fixChoice();
+if (HP.get('w') && workersFor(S.method, S.N).includes(+HP.get('w'))) S.W = +HP.get('w');
 if (HP.get('slow')) { S.slow = true; $('slow').checked = true; }
 buildControls(); resetSim(); renderTab(); applyThemeLabel();
 if (HP.get('ticks')) { S.playing = false; for (let i = 0; i < +HP.get('ticks'); i++) tick(); render(); }
